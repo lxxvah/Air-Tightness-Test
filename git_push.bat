@@ -28,12 +28,12 @@ if %errorlevel% neq 0 (
 echo.
 echo [3/4] 拉取远程最新变更（变基模式）...
 git pull --rebase origin main
-if %errorlevel% neq 0 (
+if !errorlevel! neq 0 (
     echo ✘ 拉取远程变更失败！可能存在代码冲突。
     echo    请手动执行以下命令解决冲突：
     echo      git status
     echo      git rebase --continue  （解决冲突后）
-    echo      git rebase --abort    （放弃合并）
+    echo      git rebase --abort     （放弃合并）
     pause
     exit /b 1
 )
