@@ -9,7 +9,7 @@
 #define MyAppPublisher   "得鹿梦鱼"
 #define MyAppExeName     "AirTightnessTest.exe"
 #define MySourceDir      "dist\AirTightnessTest"
-#define MyIconFile       "app.ico"
+#define MyIconFile       "AirTightnessTest.ico"
 
 [Setup]
 AppId={{B8F2A3C1-4D5E-6F70-8A9B-0C1D2E3F4A5B}
@@ -28,7 +28,7 @@ SolidCompression=yes
 WizardStyle=modern
 PrivilegesRequired=admin
 ArchitecturesInstallIn64BitMode=x64compatible
-UninstallDisplayIcon={app}\{#MyAppExeName}
+UninstallDisplayIcon={app}\{#MyIconFile}
 UninstallDisplayName={#MyAppName}
 MinVersion=10.0
 
@@ -40,16 +40,18 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加图标:"; Flags: checkedonce
 
 [Files]
-; 整个 dist 文件夹原样复制到安装目录
+; 1. 整个 dist 文件夹原样复制到安装目录
 Source: "{#MySourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; 2. 显式复制图标文件，供快捷方式使用（PyInstaller 默认不会把 .ico 复制进 dist）
+Source: "{#MyIconFile}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 ; 开始菜单
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\app.ico"
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyIconFile}"
 Name: "{group}\卸载 {#MyAppName}"; Filename: "{uninstallexe}"
 
 ; 桌面
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\app.ico"; Tasks: desktopicon
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyIconFile}"; Tasks: desktopicon
 
 [Run]
 ; 安装完成后可选启动
