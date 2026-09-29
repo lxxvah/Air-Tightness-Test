@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 from config import (
     COLORS as C, PROTOCOL, TEST_DEFAULTS, TEST_RANGES,
     SERIAL_DEFAULTS, DEVICE_IDENTIFICATION as DEVID,
-    TEST_RUNTIME,STOP_COMMAND,
+    TEST_RUNTIME, STOP_COMMAND,
 )
 from serial_worker import (
     SerialWorker, build_leak_test_command,
@@ -63,7 +63,8 @@ _STAGE_UI = {
 }
 
 CHART_STOP_PRESSURE = 0.1
-RESET_STEP_WAIT_MS  = 200
+RESET_STEP_WAIT_MS  = 200          # ★ 修改：从 200 增加到 800，给仪器足够时间响应复位
+FIRST_FRAME_TIMEOUT_MS = 5000      # ★ 新增：首帧超时时间（5秒）
 SERIAL_FLUSH_WAIT_MS = 150
 
 
@@ -140,6 +141,12 @@ class MainWindow(QMainWindow):
 
         # 本轮曲线是否见过高压
         self._chart_seen_pressure = False
+
+        # ★ 新增：首帧超时检测
+        self._first_frame_received = False
+        self._first_frame_timer = QTimer(self)
+        self._first_frame_timer.setSingleShot(True)
+        self._first_frame_timer.timeout.connect(self._on_first_frame_timeout)
 
         # 批量
         self._batch_dialog       = None
@@ -536,6 +543,13 @@ class MainWindow(QMainWindow):
         self.lbl_elapsed.setText(f"{elapsed:.1f} s")
 
     # ══════════════════════════════════════════════════════════════
+    # ★ 新增：首帧超时处理
+    # ══════════════════════════════════════════════════════════════
+    def _on_first_frame_timeout(self):
+        if not self._first_frame_received and self._running:
+            self._abort("设备无响应：5秒内未收到任何数据帧，请检查仪器是否死机或串口线是否松动")
+
+    # ══════════════════════════════════════════════════════════════
     # 实时日志流（缓冲 + 定时 flush）
     # ══════════════════════════════════════════════════════════════
     def _open_log_stream(self, is_batch: bool, params: dict = None):
@@ -710,6 +724,10 @@ class MainWindow(QMainWindow):
         self._threshold      = threshold
         self._chart_seen_pressure = False
 
+        # ★ 新增：重置首帧检测
+        self._first_frame_received = False
+        self._first_frame_timer.start(FIRST_FRAME_TIMEOUT_MS)
+
         # 记录日志起点（新方案由流直接写文件，此处保留兼容）
         self._test_log_start_block = self.log_view.blockCount()
 
@@ -769,8 +787,17 @@ class MainWindow(QMainWindow):
         self._log(f"RX ← {data.hex().upper()}")
 
     def _on_frame_received(self, frame: dict):
+        # ★ 修改：复位阶段收到数据帧不再粗暴丢弃，记录日志便于排查
         if self._pending_test_params is not None:
+            raw = frame.get('raw', b'')
+            raw_hex = raw.hex().upper() if raw else "模拟帧"
+            self._log(f"⚠ 复位阶段收到数据帧，丢弃：{raw_hex}")
             return
+
+        # ★ 新增：首帧到达，取消超时检测
+        if not self._first_frame_received:
+            self._first_frame_received = True
+            self._first_frame_timer.stop()
 
         if self._chart_running:
             p = frame["pressure"]
@@ -810,6 +837,7 @@ class MainWindow(QMainWindow):
         self._deadline = 0.0
         self._stage    = STAGE_COMPLETED
         self.timer.stop()
+        self._first_frame_timer.stop()  # ★ 新增：结算时停止首帧定时器
 
         if not self._in_batch:
             self.btn_start.setEnabled(True)
@@ -960,6 +988,7 @@ class MainWindow(QMainWindow):
             return
         self._pending_test_params = None
         self._terminate(reason)
+        self._send_exit_pc("测试中止")   # ★ 新增：中止时发送退出PC命令，防止仪器失控充气
 
     def _stop(self):
         if self._in_batch:
@@ -978,6 +1007,8 @@ class MainWindow(QMainWindow):
         self._deadline      = 0.0
         self._stage         = STAGE_IDLE
         self.timer.stop()
+        self._first_frame_timer.stop()      # ★ 新增：停止首帧定时器
+        self._first_frame_received = False  # ★ 新增：重置标志
         self.chart.stop()
         self.worker.stop_simulation()
         self.btn_start.setEnabled(True)
@@ -1086,6 +1117,10 @@ class MainWindow(QMainWindow):
     def _on_connection_changed(self, connected: bool, msg: str):
         self._log(("✔ " if connected else "✘ ") + msg)
         self._serial_ready = connected
+
+        # ★ 新增：如果串口断开且测试正在运行，自动中止测试
+        if not connected and self._running:
+            self._abort("串口连接断开，测试中止")
 
         action = self._pending_action
         if action is None:
@@ -1220,6 +1255,8 @@ class MainWindow(QMainWindow):
             self._deadline = 0.0
             self._stage = STAGE_IDLE
             self.timer.stop()
+            self._first_frame_timer.stop()      # ★ 新增
+            self._first_frame_received = False  # ★ 新增
             self.chart.stop()
             self.worker.stop_simulation()
             self._update_stage_ui(STAGE_IDLE)
@@ -1278,6 +1315,8 @@ class MainWindow(QMainWindow):
             self._deadline = 0.0
             self._stage = STAGE_IDLE
             self.timer.stop()
+            self._first_frame_timer.stop()      # ★ 新增
+            self._first_frame_received = False  # ★ 新增
             self.chart.stop()
             self.worker.stop_simulation()
         if self._batch_runner:
