@@ -3,30 +3,14 @@ chcp 65001 >nul
 setlocal enabledelayedexpansion
 
 echo ========================================================
-echo    自动推送到 GitHub（带时间戳）
+echo   自动推送到 GitHub（带时间戳，自动合并远程变更）
 echo ========================================================
 
-:: 生成时间戳：2026-09-29 14:30:25
-for /f "tokens=1-4 delims=/ " %%a in ('date /t') do (
-    set YYYY=%%a
-    set MM=%%b
-    set DD=%%c
-)
-for /f "tokens=1-3 delims=:." %%a in ('echo %time%') do (
-    set HH=%%a
-    set MI=%%b
-    set SS=%%c
-)
-:: 去掉日期里的星期（date /t 输出可能是 "周一 2026/09/29"）
-for /f "tokens=1-3 delims=/" %%a in ("%date%") do (
-    set YYYY=%%a
-    set MM=%%b
-    set DD=%%c
-)
-set TIMESTAMP=%YYYY%-%MM%-%DD% %HH%:%MI%:%SS%
+:: 使用 PowerShell 获取干净的时间戳（避免中文系统带星期几）
+for /f %%i in ('powershell -Command "Get-Date -Format 'yyyy-MM-dd HH:mm:ss'"') do set TIMESTAMP=%%i
 
 echo.
-echo [1/2] 添加所有变更...
+echo [1/4] 添加所有变更...
 git add .
 if %errorlevel% neq 0 (
     echo ✘ git add 失败，请检查是否在 Git 仓库目录。
@@ -35,17 +19,32 @@ if %errorlevel% neq 0 (
 )
 
 echo.
-echo [2/2] 提交并推送...
+echo [2/4] 提交变更...
 git commit -m "Auto Update: %TIMESTAMP%"
 if %errorlevel% neq 0 (
-    echo ⚠ 没有新的变更，或提交失败。
+    echo ⚠ 没有新的变更需要提交。
+)
+
+echo.
+echo [3/4] 拉取远程最新变更（变基模式）...
+git pull --rebase origin main
+if %errorlevel% neq 0 (
+    echo ✘ 拉取远程变更失败！可能存在代码冲突。
+    echo    请手动执行以下命令解决冲突：
+    echo      git status
+    echo      git rebase --continue  （解决冲突后）
+    echo      git rebase --abort    （放弃合并）
+    pause
+    exit /b 1
+)
+
+echo.
+echo [4/4] 推送到 GitHub...
+git push origin main
+if !errorlevel! neq 0 (
+    echo ✘ git push 失败，请检查网络或权限。
 ) else (
-    git push origin main
-    if %errorlevel% neq 0 (
-        echo ✘ git push 失败，请检查网络或远程分支配置。
-    ) else (
-        echo ✔ 推送成功！时间戳：%TIMESTAMP%
-    )
+    echo ✔ 推送成功！时间戳：%TIMESTAMP%
 )
 
 echo.
