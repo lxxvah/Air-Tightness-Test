@@ -1,25 +1,6 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """
 batch_test_dialog.py — 批量测试对话框（多压力档）
-
-设计：
-  · 顶栏：BATCH TEST + 批量测试 + 状态圆点 + 状态文字 + 轮次 + 合格/不合格
-  · 提示行：压力档说明
-  · 压力档表格（3~8 行自适应，表头与内容都居中）
-  · 合并行（等分铺满）：间隔 / 失败时中止 —— 总次数 · 预计 · 累计 —— 添加压力档
-  · 进度文字
-  · 结果表格（表头与内容居中）
-  · 底部按钮：清空曲线 / 打开测试结果 / 取消 / 开始批量
-
-信号（发给 MainWindow）：
-  · batch_started(plan: list, options: dict)
-  · batch_stop_requested()
-  · clear_chart_requested()                    请求主窗口清空压力曲线
-
-回调（由 MainWindow 调用）：
-  · notify_test_started(index, total, params)
-  · notify_test_result(index, result)
-  · notify_batch_finished(reason)
 """
 
 from datetime import datetime
@@ -29,15 +10,15 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QSpinBox, QDoubleSpinBox, QCheckBox, QTableWidget,
-    QTableWidgetItem, QHeaderView, QFrame,
+    QTableWidgetItem, QHeaderView, QFrame, QSizePolicy,
 )
 
-from config import (
+from core.config import (
     COLORS as C, PROTOCOL, TEST_DEFAULTS, TEST_RANGES, BATCH_DEFAULTS,
-    TEST_RUNTIME,
+    TEST_RUNTIME, BPA700_DEFAULTS,
 )
 
-import report_manager
+from core import report_manager
 
 
 class BatchTestDialog(QDialog):
@@ -47,12 +28,6 @@ class BatchTestDialog(QDialog):
     batch_stop_requested  = Signal()
     clear_chart_requested = Signal()
 
-    COL_PRESSURE  = 0
-    COL_DURATION  = 1
-    COL_THRESHOLD = 2
-    COL_COUNT     = 3
-    COL_ACTION    = 4
-
     STEP_ROW_HEIGHT = 40
     STEP_ROWS_MIN   = 3
     STEP_ROWS_MAX   = 8
@@ -60,7 +35,7 @@ class BatchTestDialog(QDialog):
     RESET_TIME_SEC  = 0.4
     OBSERVATION_SEC = TEST_RUNTIME["observation_sec"]
 
-    def __init__(self, base_params: dict, parent=None):
+    def __init__(self, base_params: dict, parent=None, device_type: str = "serial"):
         super().__init__(parent)
         self.setWindowTitle("批量测试")
         self.setModal(False)
@@ -68,8 +43,28 @@ class BatchTestDialog(QDialog):
         self.setStyleSheet(f"QDialog {{ background: {C['canvas']}; }}")
 
         self._base = dict(base_params)
+        self._device_type = device_type
+        self._is_bpa700 = (device_type == "bpa700")
         self._running = False
         self._total_plan = 0
+
+        # ★ 列索引按设备类型分开设，保证与表头列数匹配
+        if self._is_bpa700:
+            # 6 列：目标压力 | 量测时间 | 稳压时间 | 合格阈值 | 次数 | 删除
+            self.COL_PRESSURE     = 0
+            self.COL_MEASURE_TIME = 1
+            self.COL_DURATION     = 2
+            self.COL_THRESHOLD    = 3
+            self.COL_COUNT        = 4
+            self.COL_ACTION       = 5
+        else:
+            # 5 列：目标压力 | 稳压时间 | 合格阈值 | 次数 | 删除
+            self.COL_PRESSURE     = 0
+            self.COL_DURATION     = 1
+            self.COL_THRESHOLD    = 2
+            self.COL_COUNT        = 3
+            self.COL_ACTION       = 4
+            self.COL_MEASURE_TIME = None  # 串口模式不存在这一列
 
         self._elapsed_t0 = 0.0
         self._elapsed_timer = QTimer(self)
@@ -148,9 +143,22 @@ class BatchTestDialog(QDialog):
         lay.addWidget(hint)
 
         # ── 压力档表格 ──
-        self.step_table = QTableWidget(0, 5)
-        self.step_table.setHorizontalHeaderLabels(
-            ["目标压力", "稳压时间", "合格阈值", "次数", ""])
+        if self._is_bpa700:
+            self.step_table = QTableWidget(0, 6)
+            self.step_table.setHorizontalHeaderLabels(
+                ["目标压力", "量测时间", "稳压时间", "合格阈值", "次数", ""])
+        else:
+            self.step_table = QTableWidget(0, 5)
+            self.step_table.setHorizontalHeaderLabels(
+                ["目标压力", "稳压时间", "合格阈值", "次数", ""])
+
+        # 列宽：全部 Stretch 均分，删除列固定
+        hdr = self.step_table.horizontalHeader()
+        hdr.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
+        hdr.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(self.COL_ACTION, QHeaderView.ResizeMode.Fixed)
+        self.step_table.setColumnWidth(self.COL_ACTION, 70)
+
         self.step_table.verticalHeader().setVisible(False)
         self.step_table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
         self.step_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -175,12 +183,9 @@ class BatchTestDialog(QDialog):
         """)
         hdr = self.step_table.horizontalHeader()
         hdr.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
-        hdr.setSectionResizeMode(self.COL_PRESSURE,  QHeaderView.ResizeMode.Stretch)
-        hdr.setSectionResizeMode(self.COL_DURATION,  QHeaderView.ResizeMode.Stretch)
-        hdr.setSectionResizeMode(self.COL_THRESHOLD, QHeaderView.ResizeMode.Stretch)
-        hdr.setSectionResizeMode(self.COL_COUNT,     QHeaderView.ResizeMode.Stretch)
-        hdr.setSectionResizeMode(self.COL_ACTION,    QHeaderView.ResizeMode.Fixed)
-        self.step_table.setColumnWidth(self.COL_ACTION, 90)
+        hdr.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(self.COL_ACTION, QHeaderView.ResizeMode.Fixed)
+        self.step_table.setColumnWidth(self.COL_ACTION, 70)
         lay.addWidget(self.step_table)
 
         # ── 合并行 ──
@@ -288,7 +293,7 @@ class BatchTestDialog(QDialog):
         rh.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         lay.addWidget(self.result_table, 1)
 
-        # ── 底部按钮：清空曲线 / 打开测试结果 / 取消 / 开始批量 ──
+        # ── 底部按钮 ──
         btns = QHBoxLayout()
         btns.addStretch()
 
@@ -383,6 +388,7 @@ class BatchTestDialog(QDialog):
         self.step_table.insertRow(row)
         self.step_table.setRowHeight(row, self.STEP_ROW_HEIGHT)
 
+        # ── 目标压力 ──
         sp_p = QSpinBox()
         sp_p.setRange(*TEST_RANGES["pressure"])
         sp_p.setValue(pressure)
@@ -392,15 +398,39 @@ class BatchTestDialog(QDialog):
         sp_p.valueChanged.connect(self._update_total_hint)
         self.step_table.setCellWidget(row, self.COL_PRESSURE, sp_p)
 
-        sp_d = QSpinBox()
-        sp_d.setRange(*TEST_RANGES["duration"])
-        sp_d.setValue(duration)
-        sp_d.setSuffix(" s")
-        sp_d.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        sp_d.setStyleSheet(self._cell_spin_qss())
-        sp_d.valueChanged.connect(self._update_total_hint)
-        self.step_table.setCellWidget(row, self.COL_DURATION, sp_d)
+        # ── 量测时间（仅 BPA700）──
+        if self._is_bpa700:
+            sp_mt = QSpinBox()
+            sp_mt.setRange(*BPA700_DEFAULTS["measure_time_range"])
+            sp_mt.setValue(BPA700_DEFAULTS["measure_time"])
+            sp_mt.setSuffix(" s")
+            sp_mt.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            sp_mt.setStyleSheet(self._cell_spin_qss())
+            sp_mt.valueChanged.connect(self._update_total_hint)
+            self.step_table.setCellWidget(row, self.COL_MEASURE_TIME, sp_mt)
 
+        # ── 稳压时间 ──
+        if self._is_bpa700:
+            w_d = QLabel("BPA700自动稳压")
+            w_d.setStyleSheet(
+                f"color:{C['mute']}; font-size:12px;"
+                f" background:{C['canvas']};"
+                f" border:1px solid {C['hairline']};"
+                f" border-radius:4px; padding: 6px 10px;")
+            w_d.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            w_d.setToolTip("BPA700 内部自动稳压")
+            self.step_table.setCellWidget(row, self.COL_DURATION, w_d)
+        else:
+            sp_d = QSpinBox()
+            sp_d.setRange(*TEST_RANGES["duration"])
+            sp_d.setValue(duration)
+            sp_d.setSuffix(" s")
+            sp_d.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            sp_d.setStyleSheet(self._cell_spin_qss())
+            sp_d.valueChanged.connect(self._update_total_hint)
+            self.step_table.setCellWidget(row, self.COL_DURATION, sp_d)
+
+        # ── 合格阈值 ──
         sp_t = QDoubleSpinBox()
         sp_t.setRange(*TEST_RANGES["threshold"])
         sp_t.setDecimals(2)
@@ -411,6 +441,7 @@ class BatchTestDialog(QDialog):
         sp_t.setStyleSheet(self._cell_spin_qss())
         self.step_table.setCellWidget(row, self.COL_THRESHOLD, sp_t)
 
+        # ── 次数 ──
         sp_c = QSpinBox()
         sp_c.setRange(1, 999)
         sp_c.setValue(count)
@@ -420,6 +451,7 @@ class BatchTestDialog(QDialog):
         sp_c.valueChanged.connect(self._update_total_hint)
         self.step_table.setCellWidget(row, self.COL_COUNT, sp_c)
 
+        # ── 删除 ──
         btn_del = QPushButton("删除")
         btn_del.setStyleSheet(
             f"QPushButton {{ background:{C['canvas']}; color:{C['ink']};"
@@ -486,9 +518,17 @@ class BatchTestDialog(QDialog):
         for r in range(self.step_table.rowCount()):
             cw = self.step_table.cellWidget(r, self.COL_COUNT)
             dw = self.step_table.cellWidget(r, self.COL_DURATION)
+            mw = (self.step_table.cellWidget(r, self.COL_MEASURE_TIME)
+                  if self._is_bpa700 else None)
+
             if cw and dw:
                 count = cw.value()
-                duration = dw.value()
+                if self._is_bpa700 and mw:
+                    duration = mw.value()
+                elif hasattr(dw, "value"):
+                    duration = dw.value()
+                else:
+                    duration = TEST_DEFAULTS["duration"]
                 total += count
                 total_time += count * (duration + self.OBSERVATION_SEC)
 
@@ -508,15 +548,26 @@ class BatchTestDialog(QDialog):
         cuff = self._base.get("cuff_type", PROTOCOL["cuff_type_ext"])
         for row in range(self.step_table.rowCount()):
             p = self.step_table.cellWidget(row, self.COL_PRESSURE).value()
-            d = self.step_table.cellWidget(row, self.COL_DURATION).value()
+            _dw = self.step_table.cellWidget(row, self.COL_DURATION)
+            d = (_dw.value() if hasattr(_dw, "value")
+                 else TEST_DEFAULTS["duration"])
             t = self.step_table.cellWidget(row, self.COL_THRESHOLD).value()
             c = self.step_table.cellWidget(row, self.COL_COUNT).value()
+
+            if self._is_bpa700:
+                mt = self.step_table.cellWidget(
+                    row, self.COL_MEASURE_TIME).value()
+            else:
+                mt = BPA700_DEFAULTS["measure_time"]
+
             for _ in range(c):
                 plan.append({
-                    "pressure":  p,
-                    "duration":  d,
-                    "threshold": t,
-                    "cuff_type": cuff,
+                    "pressure":     p,
+                    "duration":     d,
+                    "threshold":    t,
+                    "measure_time": mt,
+                    "calibration":  0.0,
+                    "cuff_type":    cuff,
                 })
         return plan
 
@@ -575,10 +626,17 @@ class BatchTestDialog(QDialog):
     # MainWindow 回调
     # ══════════════════════════════════════════════════════════════
     def notify_test_started(self, index: int, total: int, params: dict):
-        self.lbl_progress.setText(
-            f"第 {index + 1} / {total} 次  ·  "
-            f"压力 {params['pressure']} mmHg  ·  "
-            f"时间 {params['duration']} s")
+        if self._is_bpa700:
+            mt = params.get("measure_time", BPA700_DEFAULTS["measure_time"])
+            self.lbl_progress.setText(
+                f"第 {index + 1} / {total} 次  ·  "
+                f"压力 {params['pressure']} mmHg  ·  "
+                f"量测 {mt} s")
+        else:
+            self.lbl_progress.setText(
+                f"第 {index + 1} / {total} 次  ·  "
+                f"压力 {params['pressure']} mmHg  ·  "
+                f"时间 {params['duration']} s")
         self.lbl_round.setText(f"{index + 1} / {total}")
 
     def notify_test_result(self, index: int, result: dict):
@@ -650,9 +708,6 @@ class BatchTestDialog(QDialog):
         else:
             self._set_batch_status("stopped")
 
-    # ══════════════════════════════════════════════════════════════
-    # 关窗
-    # ══════════════════════════════════════════════════════════════
     def closeEvent(self, event):
         if self._running:
             self.batch_stop_requested.emit()

@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """serial_worker.py — 串口数据发送 / 接收处理（模拟逻辑已抽到 simulator.py）"""
 
 import time
@@ -6,12 +6,12 @@ import queue
 
 from PySide6.QtCore import QThread, Signal
 
-from config import (
+from core.config import (
     PROTOCOL,
     SERIAL_DEFAULTS,
     DEVICE_IDENTIFICATION as DEVID,
 )
-from simulator import Simulator
+from core.simulator import Simulator
 
 try:
     import serial

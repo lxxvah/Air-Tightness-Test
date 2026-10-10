@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """
 main_window.py — 主界面
 
@@ -16,7 +16,7 @@ main_window.py — 主界面
 import os
 import time
 from datetime import datetime
-from about_dialog import show_about
+from ui.about_dialog import show_about
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
@@ -24,25 +24,26 @@ from PySide6.QtWidgets import (
     QMainWindow, QWidget, QFrame, QLabel, QPushButton,
     QVBoxLayout, QHBoxLayout, QGridLayout, QSizePolicy,
     QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit, QProgressBar,
+    QCheckBox,
 )
 
-from config import (
+from core.config import (
     COLORS as C, PROTOCOL, TEST_DEFAULTS, TEST_RANGES,
     SERIAL_DEFAULTS, DEVICE_IDENTIFICATION as DEVID,
-    TEST_RUNTIME, STOP_COMMAND,
+    TEST_RUNTIME, STOP_COMMAND, BPA700_DEFAULTS,
 )
-from serial_worker import (
+from core.serial_worker import (
     SerialWorker, build_leak_test_command,
     build_reset, build_disconnect,
     find_device_ports, list_all_ports,
 )
-from serial_dialog import SerialDialog
-from batch_test_dialog import BatchTestDialog
-from batch_runner import BatchRunner
-from pressure_chart import PressureChart
-from simulator import TEST_SEC as SIM_OBSERVATION_SEC
+from ui.serial_dialog import SerialDialog
+from ui.batch_test_dialog import BatchTestDialog
+from ui.batch_runner import BatchRunner
+from ui.pressure_chart import PressureChart
+from core.simulator import TEST_SEC as SIM_OBSERVATION_SEC
 
-import report_manager
+from core import report_manager
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -63,8 +64,8 @@ _STAGE_UI = {
 }
 
 CHART_STOP_PRESSURE = 0.1
-RESET_STEP_WAIT_MS  = 200          # ★ 修改：从 200 增加到 800，给仪器足够时间响应复位
-FIRST_FRAME_TIMEOUT_MS = 5000      # ★ 新增：首帧超时时间（5秒）
+RESET_STEP_WAIT_MS  = 200
+FIRST_FRAME_TIMEOUT_MS = 5000
 SERIAL_FLUSH_WAIT_MS = 150
 
 
@@ -114,7 +115,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Air Tightness Test  作者：得鹿梦鱼  「莫道桑榆晚，为霞尚满天」")
+        self.setWindowTitle("漏气率测试  作者：得鹿梦鱼  「莫道桑榆晚，为霞尚满天」")
         self.resize(1440, 900)
         self.setMinimumSize(1120, 720)
 
@@ -139,10 +140,8 @@ class MainWindow(QMainWindow):
         self._total_time      = 0
         self._total_expected  = 0.0
 
-        # 本轮曲线是否见过高压
         self._chart_seen_pressure = False
 
-        # ★ 新增：首帧超时检测
         self._first_frame_received = False
         self._first_frame_timer = QTimer(self)
         self._first_frame_timer.setSingleShot(True)
@@ -154,35 +153,49 @@ class MainWindow(QMainWindow):
         self._in_batch           = False
         self._pending_batch_plan = None
 
-        # 时间戳 / 日志起点（自动保存用）
+        # 时间戳 / 日志
         self._test_start_dt         = None
         self._test_log_start_block  = 0
         self._batch_start_dt        = None
         self._batch_log_start_block = 0
 
-        # 实时日志流（缓冲 + 定时 flush）
-        self._log_stream      = None      # 文件句柄
-        self._log_path        = None      # 文件路径
-        self._log_buffer      = []        # 待写缓冲
+        # 实时日志流
+        self._log_stream      = None
+        self._log_path        = None
+        self._log_buffer      = []
         self._log_flush_timer = QTimer(self)
         self._log_flush_timer.setInterval(
             TEST_RUNTIME.get("log_flush_ms", 2000))
         self._log_flush_timer.timeout.connect(self._flush_log_buffer)
 
-        # 串口
-        self.worker = SerialWorker(self)
-        self.worker.connection_changed.connect(self._on_connection_changed)
-        self.worker.frame_received.connect(self._on_frame_received)
-        self.worker.error_occurred.connect(lambda msg: self._log(f"⚠ {msg}"))
-        self.worker.raw_tx.connect(lambda d: self._log(f"TX → {d.hex().upper()}"))
-        self.worker.raw_rx.connect(self._on_raw_rx)
-        self.worker.start()
+        # 串口 / BPA700 —— 延迟到自动识别后再创建
+        self.worker = None
+        self._device_type = None
 
         self._build_menu()
         self._build_ui()
         self._build_timer()
 
         self._log("系统就绪，等待开始测试…")
+
+    # ══════════════════════════════════════════════════════════════
+    # 设备 worker 初始化
+    # ══════════════════════════════════════════════════════════════
+    def _init_worker(self, device_type: str):
+        self._device_type = device_type
+
+        if device_type == "bpa700":
+            from core.bpa700_worker import BPA700Worker
+            self.worker = BPA700Worker(self)
+        else:
+            self.worker = SerialWorker(self)
+
+        self.worker.connection_changed.connect(self._on_connection_changed)
+        self.worker.frame_received.connect(self._on_frame_received)
+        self.worker.error_occurred.connect(lambda msg: self._log(f"⚠ {msg}"))
+        self.worker.raw_tx.connect(lambda d: self._log(f"TX → {d.hex().upper()}"))
+        self.worker.raw_rx.connect(self._on_raw_rx)
+        self.worker.start()
 
     # ══════════════════════════════════════════════════════════════
     # 菜单栏
@@ -254,41 +267,143 @@ class MainWindow(QMainWindow):
         head.addWidget(section_title("参数设置")); head.addStretch()
         lay.addLayout(head)
 
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(16); grid.setVerticalSpacing(6)
+        # 保存一份 grid 布局引用，切换设备时重建
+        self._param_grid_host = QVBoxLayout()
+        self._param_grid_host.setContentsMargins(0, 0, 0, 0)
+        self._param_grid_host.setSpacing(0)
+        lay.addLayout(self._param_grid_host)
 
+        self.inp_cuff = None
+        self._build_param_grid(show_bpa700=False)
+        return card
+
+    def _build_param_grid(self, show_bpa700: bool):
+        """按设备类型重建参数 Grid。
+
+        列宽策略：每列 Stretch（均分铺满），同时按字长给每列一个
+        minimumWidth，避免字被裁。两种设备模式都按此规则。
+        """
+        # ── 清空旧内容 ──
+        while self._param_grid_host.count():
+            item = self._param_grid_host.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+            sub = item.layout()
+            if sub is not None:
+                while sub.count():
+                    si = sub.takeAt(0)
+                    sw = si.widget()
+                    if sw is not None:
+                        sw.deleteLater()
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(6)
+
+        def _min(widget, sample_text, extra=40):
+            fm = widget.fontMetrics()
+            widget.setMinimumWidth(fm.horizontalAdvance(sample_text) + extra)
+
+        col = 0
+
+        if show_bpa700:
+            # ── BPA校准 ──
+            grid.addWidget(field_label("BPA校准"), 0, col)
+            cal_w = QWidget()
+            cal_lay = QHBoxLayout(cal_w)
+            cal_lay.setContentsMargins(0, 0, 0, 0)
+            cal_lay.setSpacing(6)
+
+            self.chk_calibration = QCheckBox()
+            self.chk_calibration.setChecked(
+                BPA700_DEFAULTS["calibration_enabled"])
+            cal_lay.addWidget(self.chk_calibration, 0)
+
+            self.inp_calibration = QDoubleSpinBox()
+            self.inp_calibration.setRange(*BPA700_DEFAULTS["calibration_range"])
+            self.inp_calibration.setDecimals(1)
+            self.inp_calibration.setSingleStep(0.1)
+            self.inp_calibration.setValue(BPA700_DEFAULTS["calibration"])
+            self.inp_calibration.setSuffix("  mmHg/min")
+            cal_lay.addWidget(self.inp_calibration, 1)
+
+            _min(cal_w, "☐  100.0  mmHg/min", extra=24)
+            grid.addWidget(cal_w, 1, col)
+            grid.setColumnStretch(col, 1)
+            col += 1
+
+        # ── 目标压力 ──
         self.inp_pressure = QSpinBox()
         self.inp_pressure.setRange(*TEST_RANGES["pressure"])
         self.inp_pressure.setValue(TEST_DEFAULTS["pressure"])
         self.inp_pressure.setSuffix("  mmHg")
-        grid.addWidget(field_label("目标压力"), 0, 0)
-        grid.addWidget(self.inp_pressure,       1, 0)
+        _min(self.inp_pressure, "400  mmHg")
+        grid.addWidget(field_label("目标压力"), 0, col)
+        grid.addWidget(self.inp_pressure, 1, col)
+        grid.setColumnStretch(col, 1)
+        col += 1
 
-        self.inp_duration = QSpinBox()
-        self.inp_duration.setRange(*TEST_RANGES["duration"])
-        self.inp_duration.setValue(TEST_DEFAULTS["duration"])
-        self.inp_duration.setSuffix("  s")
-        grid.addWidget(field_label("稳压时间"), 0, 1)
-        grid.addWidget(self.inp_duration,       1, 1)
+        if show_bpa700:
+            # ── 量测时间 ──
+            self.inp_measure_time = QSpinBox()
+            self.inp_measure_time.setRange(*BPA700_DEFAULTS["measure_time_range"])
+            self.inp_measure_time.setValue(BPA700_DEFAULTS["measure_time"])
+            self.inp_measure_time.setSuffix("  s")
+            _min(self.inp_measure_time, "999  s")
+            grid.addWidget(field_label("量测时间"), 0, col)
+            grid.addWidget(self.inp_measure_time, 1, col)
+            grid.setColumnStretch(col, 1)
+            col += 1
 
+        # ── 稳压时间 ──
+        if show_bpa700:
+            self.inp_duration = QLabel("BPA700自动稳压")
+            self.inp_duration.setStyleSheet(
+                f"color:{C['mute']}; font-size:14px;"
+                f" background:{C['canvas']};"
+                f" border:1px solid {C['hairline']};"
+                f" border-radius:4px; padding: 8px 12px;")
+            self.inp_duration.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.inp_duration.setToolTip("BPA700 内部自动稳压")
+            _min(self.inp_duration, "BPA700自动稳压", extra=44)
+        else:
+            self.inp_duration = QSpinBox()
+            self.inp_duration.setRange(*TEST_RANGES["duration"])
+            self.inp_duration.setValue(TEST_DEFAULTS["duration"])
+            self.inp_duration.setSuffix("  s")
+            _min(self.inp_duration, "300  s")
+        grid.addWidget(field_label("稳压时间"), 0, col)
+        grid.addWidget(self.inp_duration, 1, col)
+        grid.setColumnStretch(col, 1)
+        col += 1
+
+        # ── 合格阈值 ──
         self.inp_threshold = QDoubleSpinBox()
         self.inp_threshold.setRange(*TEST_RANGES["threshold"])
-        self.inp_threshold.setDecimals(2); self.inp_threshold.setSingleStep(0.1)
+        self.inp_threshold.setDecimals(2)
+        self.inp_threshold.setSingleStep(0.1)
         self.inp_threshold.setValue(TEST_DEFAULTS["threshold"])
         self.inp_threshold.setSuffix("  mmHg/min")
-        grid.addWidget(field_label("合格阈值"), 0, 2)
-        grid.addWidget(self.inp_threshold,      1, 2)
+        _min(self.inp_threshold, "20.00  mmHg/min")
+        grid.addWidget(field_label("合格阈值"), 0, col)
+        grid.addWidget(self.inp_threshold, 1, col)
+        grid.setColumnStretch(col, 1)
+        col += 1
 
-        self.inp_cuff = QComboBox()
-        self.inp_cuff.addItems(["外部袖带 (0x00)", "内部袖带 (0x01)"])
-        grid.addWidget(field_label("袖带类型"), 0, 3)
-        grid.addWidget(self.inp_cuff,           1, 3)
+        if not show_bpa700:
+            # ── 袖带类型 ──
+            self.inp_cuff = QComboBox()
+            self.inp_cuff.addItems(["外部袖带 (0x00)", "内部袖带 (0x01)"])
+            _min(self.inp_cuff, "内部袖带 (0x01)", extra=56)
+            grid.addWidget(field_label("袖带类型"), 0, col)
+            grid.addWidget(self.inp_cuff, 1, col)
+            grid.setColumnStretch(col, 1)
+            col += 1
+        else:
+            self.inp_cuff = None
 
-        for c in range(4):
-            grid.setColumnStretch(c, 1)
-
-        lay.addLayout(grid)
-        return card
+        self._param_grid_host.addLayout(grid)
 
     def _card_chart(self) -> QFrame:
         card = Card()
@@ -363,7 +478,6 @@ class MainWindow(QMainWindow):
         grid.setHorizontalSpacing(10)
         grid.setVerticalSpacing(10)
 
-        # 行 0：开始测试 / 停止测试
         self.btn_start = QPushButton("开始测试")
         self.btn_start.setObjectName("ButtonPrimary")
         self.btn_start.setMinimumHeight(48)
@@ -381,7 +495,6 @@ class MainWindow(QMainWindow):
         self.btn_stop.clicked.connect(self._stop)
         grid.addWidget(self.btn_stop, 0, 1)
 
-        # 行 1：批量测试 / 打开测试结果
         self.btn_batch = QPushButton("批量测试")
         self.btn_batch.setObjectName("ButtonSecondary")
         self.btn_batch.setMinimumHeight(48)
@@ -543,18 +656,17 @@ class MainWindow(QMainWindow):
         self.lbl_elapsed.setText(f"{elapsed:.1f} s")
 
     # ══════════════════════════════════════════════════════════════
-    # ★ 新增：首帧超时处理
+    # 首帧超时处理
     # ══════════════════════════════════════════════════════════════
     def _on_first_frame_timeout(self):
         if not self._first_frame_received and self._running:
             self._abort("设备无响应：5秒内未收到任何数据帧，请检查仪器是否死机或串口线是否松动")
 
     # ══════════════════════════════════════════════════════════════
-    # 实时日志流（缓冲 + 定时 flush）
+    # 实时日志流
     # ══════════════════════════════════════════════════════════════
     def _open_log_stream(self, is_batch: bool, params: dict = None):
-        """打开日志文件流；启动定时 flush"""
-        self._close_log_stream()          # 保险：先关旧的
+        self._close_log_stream()
         try:
             if is_batch:
                 fh, path = report_manager.open_batch_log_stream(
@@ -574,7 +686,6 @@ class MainWindow(QMainWindow):
             self._log(f"⚠ 日志文件打开失败：{e}")
 
     def _close_log_stream(self):
-        """刷新缓冲、关闭日志文件流"""
         self._log_flush_timer.stop()
         self._flush_log_buffer()
         if self._log_stream is not None:
@@ -586,7 +697,6 @@ class MainWindow(QMainWindow):
         self._log_path   = None
 
     def _flush_log_buffer(self):
-        """把缓冲中的日志批量写入磁盘"""
         if self._log_stream is None or not self._log_buffer:
             return
         try:
@@ -666,15 +776,14 @@ class MainWindow(QMainWindow):
         if self._use_simulation:
             self._log("▶ 数据源：模拟模式"); return True
         if self._serial_ready:
-            self._log("▶ 数据源：串口已就绪"); return True
-        self._log("▶ 未检测到串口连接，自动识别中…")
+            self._log("▶ 数据源：设备已就绪"); return True
+        self._log("▶ 未检测到设备连接，自动识别中…")
         self._pending_action = action
         self._auto_detect_and_connect()
         return False
 
     def _do_start(self):
         params = self._collect_params()
-        # ★ 提前记录时间戳并打开日志流（覆盖复位序列日志）
         self._test_start_dt = datetime.now()
         self._open_log_stream(is_batch=False, params=params)
 
@@ -685,6 +794,11 @@ class MainWindow(QMainWindow):
             self._start_test_with_reset(params)
 
     def _start_test_with_reset(self, params: dict):
+        # BPA700 走 SDK 直调，没有字节流复位序列
+        if self._device_type == "bpa700":
+            self._start_test_run(params)
+            return
+
         self._pending_test_params = dict(params)
         self.btn_start.setEnabled(False)
         self.btn_stop.setEnabled(True)
@@ -712,7 +826,6 @@ class MainWindow(QMainWindow):
         target    = params["pressure"]
         duration  = params["duration"]
         threshold = params["threshold"]
-        cuff      = params["cuff_type"]
 
         is_batch_round = params.get("_batch_index") is not None
         keep_chart = is_batch_round and self.chart.has_data()
@@ -724,11 +837,9 @@ class MainWindow(QMainWindow):
         self._threshold      = threshold
         self._chart_seen_pressure = False
 
-        # ★ 新增：重置首帧检测
         self._first_frame_received = False
         self._first_frame_timer.start(FIRST_FRAME_TIMEOUT_MS)
 
-        # 记录日志起点（新方案由流直接写文件，此处保留兼容）
         self._test_log_start_block = self.log_view.blockCount()
 
         self._stage           = STAGE_INFLATING
@@ -739,12 +850,17 @@ class MainWindow(QMainWindow):
         self._leak_rate       = 0.0
         self._total_time      = 0
 
-        obs = params.get("observation_sec")
-        if obs is None:
-            obs = (SIM_OBSERVATION_SEC if self._use_simulation
-                   else TEST_RUNTIME["observation_sec"])
+        # 预期总时长：BPA700 用量测时间，串口用稳压+观察期
+        if self._device_type == "bpa700":
+            mt = params.get("measure_time", BPA700_DEFAULTS["measure_time"])
+            self._total_expected = float(mt) + 30.0
+        else:
+            obs = params.get("observation_sec")
+            if obs is None:
+                obs = (SIM_OBSERVATION_SEC if self._use_simulation
+                       else TEST_RUNTIME["observation_sec"])
+            self._total_expected = self._duration + obs
 
-        self._total_expected = self._duration + obs
         self._deadline = (self._t0
                           + self._total_expected
                           + TEST_RUNTIME["timeout_margin"])
@@ -770,14 +886,33 @@ class MainWindow(QMainWindow):
         idx = params.get("_batch_index")
         prefix = f"[#{idx + 1}] " if idx is not None else ""
         self._log("─" * 46)
-        self._log(f"▶ {prefix}开始气密性测试")
+        self._log(f"▶ {prefix}开始漏气率测试")
         self._log(f"   目标压力 : {target} mmHg")
-        self._log(f"   稳压时间 : {duration} s")
-        self._log(f"   观察期   : {TEST_RUNTIME['observation_sec']} s")
+
+        if self._device_type == "bpa700":
+            mt  = params.get("measure_time", BPA700_DEFAULTS["measure_time"])
+            cal = params.get("calibration", 0.0)
+            self._log(f"   量测时间 : {mt} s")
+            self._log(f"   BPA校准  : {cal:.2f} mmHg/min")
+        else:
+            self._log(f"   稳压时间 : {duration} s")
+            self._log(f"   观察期   : {TEST_RUNTIME['observation_sec']} s")
+
         self._log(f"   合格阈值 : {threshold:.2f} mmHg/min")
 
-        cmd = build_leak_test_command(target, duration, cuff)
-        self.worker.send(cmd)
+        # 派发命令
+        if self._device_type == "bpa700":
+            self.worker.start_leak_test({
+                "pressure":     target,
+                "measure_time": params.get("measure_time",
+                                           BPA700_DEFAULTS["measure_time"]),
+                "calibration":  params.get("calibration", 0.0),
+            })
+        else:
+            cuff = params.get("cuff_type", PROTOCOL["cuff_type_ext"])
+            cmd = build_leak_test_command(target, duration, cuff)
+            self.worker.send(cmd)
+
         self.timer.start()
 
     # ══════════════════════════════════════════════════════════════
@@ -787,14 +922,12 @@ class MainWindow(QMainWindow):
         self._log(f"RX ← {data.hex().upper()}")
 
     def _on_frame_received(self, frame: dict):
-        # ★ 修改：复位阶段收到数据帧不再粗暴丢弃，记录日志便于排查
         if self._pending_test_params is not None:
             raw = frame.get('raw', b'')
             raw_hex = raw.hex().upper() if raw else "模拟帧"
             self._log(f"⚠ 复位阶段收到数据帧，丢弃：{raw_hex}")
             return
 
-        # ★ 新增：首帧到达，取消超时检测
         if not self._first_frame_received:
             self._first_frame_received = True
             self._first_frame_timer.stop()
@@ -837,7 +970,7 @@ class MainWindow(QMainWindow):
         self._deadline = 0.0
         self._stage    = STAGE_COMPLETED
         self.timer.stop()
-        self._first_frame_timer.stop()  # ★ 新增：结算时停止首帧定时器
+        self._first_frame_timer.stop()
 
         if not self._in_batch:
             self.btn_start.setEnabled(True)
@@ -884,21 +1017,23 @@ class MainWindow(QMainWindow):
         if not self._chart_running:
             self._on_round_chart_stopped()
 
-        # 单次测试（非批量）完成后自动保存
         if not self._in_batch:
             self._auto_save_single()
             self._close_log_stream()
 
     # ══════════════════════════════════════════════════════════════
-    # 自动保存（结果 CSV）
+    # 自动保存
     # ══════════════════════════════════════════════════════════════
     def _auto_save_single(self):
-        """测试完成后自动写入结果 CSV（日志已由流实时写入）"""
         if self._test_start_dt is None:
             return
         try:
-            cuff_name = ("外部袖带" if self.inp_cuff.currentIndex() == 0
-                         else "内部袖带")
+            if self.inp_cuff is not None:
+                cuff_name = ("外部袖带" if self.inp_cuff.currentIndex() == 0
+                             else "内部袖带")
+            else:
+                cuff_name = "BPA700内置"
+
             qualified = self._leak_rate < self._threshold
 
             result_path = report_manager.save_single_result(
@@ -919,11 +1054,11 @@ class MainWindow(QMainWindow):
             self._log(f"✘ 自动保存失败：{e}")
 
     def _auto_save_batch(self):
-        """批量结束后自动写入结果 CSV（日志已由流实时写入）"""
         if self._batch_start_dt is None or self._batch_dialog is None:
             return
         try:
             tbl = self._batch_dialog.step_table
+            is_bpa = getattr(self._batch_dialog, "_is_bpa700", False)
             plan_rows = []
             for row in range(tbl.rowCount()):
                 p = tbl.cellWidget(row, self._batch_dialog.COL_PRESSURE).value()
@@ -956,6 +1091,11 @@ class MainWindow(QMainWindow):
     def _send_exit_pc(self, reason: str = "") -> bool:
         if self._use_simulation or not self._serial_ready:
             return False
+        if self._device_type == "bpa700":
+            suffix = f"（{reason}）" if reason else ""
+            self._log(f"■ 发送：BPA700 停止测试{suffix}")
+            self.worker.send(build_disconnect())
+            return True
         suffix = f"（{reason}）" if reason else ""
         self._log(f"■ 发送：退出PC (00 00 00 00 00 00 00 00){suffix}")
         self.worker.send(build_disconnect())
@@ -965,7 +1105,7 @@ class MainWindow(QMainWindow):
         if not self._serial_ready:
             return False
         suffix = f"（{reason}）" if reason else ""
-        self._log(f"■ 断开串口连接{suffix}")
+        self._log(f"■ 断开设备连接{suffix}")
         self.worker.disconnect_port()
         return True
 
@@ -988,7 +1128,7 @@ class MainWindow(QMainWindow):
             return
         self._pending_test_params = None
         self._terminate(reason)
-        self._send_exit_pc("测试中止")   # ★ 新增：中止时发送退出PC命令，防止仪器失控充气
+        self._send_exit_pc("测试中止")
 
     def _stop(self):
         if self._in_batch:
@@ -1007,8 +1147,8 @@ class MainWindow(QMainWindow):
         self._deadline      = 0.0
         self._stage         = STAGE_IDLE
         self.timer.stop()
-        self._first_frame_timer.stop()      # ★ 新增：停止首帧定时器
-        self._first_frame_received = False  # ★ 新增：重置标志
+        self._first_frame_timer.stop()
+        self._first_frame_received = False
         self.chart.stop()
         self.worker.stop_simulation()
         self.btn_start.setEnabled(True)
@@ -1047,14 +1187,32 @@ class MainWindow(QMainWindow):
             self._do_start()
 
     def _collect_params(self) -> dict:
-        return {
+        _dur = (self.inp_duration.value()
+                if hasattr(self.inp_duration, "value")
+                else TEST_DEFAULTS["duration"])
+        params = {
             "pressure":  self.inp_pressure.value(),
-            "duration":  self.inp_duration.value(),
+            "duration":  _dur,
             "threshold": self.inp_threshold.value(),
-            "cuff_type": PROTOCOL["cuff_type_ext"]
-                         if self.inp_cuff.currentIndex() == 0
-                         else PROTOCOL["cuff_type_int"],
         }
+
+        if getattr(self, "_device_type", None) == "bpa700":
+            chk = getattr(self, "chk_calibration", None)
+            params["calibration_enabled"] = bool(chk and chk.isChecked())
+            params["calibration"] = (self.inp_calibration.value()
+                                     if params["calibration_enabled"] else 0.0)
+            params["measure_time"] = self.inp_measure_time.value()
+            params["cuff_type"] = PROTOCOL["cuff_type_ext"]
+        else:
+            if getattr(self, "inp_cuff", None) is not None:
+                params["cuff_type"] = (
+                    PROTOCOL["cuff_type_ext"]
+                    if self.inp_cuff.currentIndex() == 0
+                    else PROTOCOL["cuff_type_int"])
+            else:
+                params["cuff_type"] = PROTOCOL["cuff_type_ext"]
+
+        return params
 
     # ══════════════════════════════════════════════════════════════
     # 数据源切换
@@ -1068,6 +1226,12 @@ class MainWindow(QMainWindow):
             return
         port, baud = vals
         self._use_simulation = False
+        self._device_type = "serial"
+        # 切回非 BPA700 布局
+        try:
+            self._build_param_grid(show_bpa700=False)
+        except Exception:
+            pass
         self._log(f"尝试连接 {port} @ {baud} …")
         self.worker.connect_port(port=port, baudrate=baud)
 
@@ -1076,6 +1240,24 @@ class MainWindow(QMainWindow):
         self.worker.disconnect_port()
 
     def _auto_detect_and_connect(self):
+        if self.worker is None:
+            from core.device_manager import detect_device
+            result = detect_device()
+            if result[0] == "none":
+                self._log("✘ 未找到任何可用设备")
+                return
+            dtype = result[0]
+            self._init_worker(dtype)
+            self._log(f"✔ 识别到设备类型：{dtype}")
+
+            # ★ 按设备类型重建参数区
+            self._build_param_grid(show_bpa700=(dtype == "bpa700"))
+
+            if dtype == "bpa700":
+                self.worker.connect_port(-1, 5000)
+                return
+
+        # ── 原有串口逻辑 ──
         self._log("🔍 自动识别串口设备 …")
         ports = find_device_ports()
         source = "VID/PID"
@@ -1118,9 +1300,8 @@ class MainWindow(QMainWindow):
         self._log(("✔ " if connected else "✘ ") + msg)
         self._serial_ready = connected
 
-        # ★ 新增：如果串口断开且测试正在运行，自动中止测试
         if not connected and self._running:
-            self._abort("串口连接断开，测试中止")
+            self._abort("设备连接断开，测试中止")
 
         action = self._pending_action
         if action is None:
@@ -1158,7 +1339,9 @@ class MainWindow(QMainWindow):
             self._batch_dialog.raise_()
             return
 
-        self._batch_dialog = BatchTestDialog(self._collect_params(), self)
+        self._batch_dialog = BatchTestDialog(
+            self._collect_params(), self,
+            device_type=getattr(self, "_device_type", "serial"))
         self._batch_dialog.batch_started.connect(self._on_batch_started)
         self._batch_dialog.batch_stop_requested.connect(
             self._on_batch_stop_from_dialog)
@@ -1168,7 +1351,6 @@ class MainWindow(QMainWindow):
         self._batch_dialog.show()
 
     def _on_clear_chart_from_batch(self):
-        """批量对话框请求清空曲线"""
         self.chart.stop()
         self.chart.clear()
         self._chart_running = False
@@ -1187,12 +1369,9 @@ class MainWindow(QMainWindow):
             return
 
         self._in_batch = True
-
-        # 记录批量开始时刻 / 日志起点
         self._batch_start_dt        = datetime.now()
         self._batch_log_start_block = self.log_view.blockCount()
 
-        # ★ 打开批量日志流
         self._open_log_stream(is_batch=True)
 
         if not self._ensure_device("batch"):
@@ -1201,6 +1380,10 @@ class MainWindow(QMainWindow):
         self._begin_batch(plan, options)
 
     def _begin_batch(self, plan: list, options: dict):
+        if self._device_type == "bpa700":
+            self._begin_batch_final(plan, options)
+            return
+
         if not self._use_simulation:
             self._log("▶ 批量启动复位 · 断开连接")
             self.worker.send(build_disconnect())
@@ -1255,8 +1438,8 @@ class MainWindow(QMainWindow):
             self._deadline = 0.0
             self._stage = STAGE_IDLE
             self.timer.stop()
-            self._first_frame_timer.stop()      # ★ 新增
-            self._first_frame_received = False  # ★ 新增
+            self._first_frame_timer.stop()
+            self._first_frame_received = False
             self.chart.stop()
             self.worker.stop_simulation()
             self._update_stage_ui(STAGE_IDLE)
@@ -1265,31 +1448,28 @@ class MainWindow(QMainWindow):
         if self._batch_dialog and self._batch_dialog.isVisible():
             self._batch_dialog.notify_batch_finished(reason)
 
-        # 批量结束后自动保存结果 + 关闭日志流
         self._auto_save_batch()
         self._close_log_stream()
 
     # ══════════════════════════════════════════════════════════════
-    # 批量窗口"停止"按钮专用
+    # 批量窗口"停止"
     # ══════════════════════════════════════════════════════════════
     def _on_batch_stop_from_dialog(self):
-        """批量窗口点"停止"：先中止批量，再按 STOP_COMMAND 发命令"""
         if not self._in_batch:
             return
         self._on_batch_stop_requested()
         self._send_stop_command("批量测试已停止")
 
     def _send_stop_command(self, reason: str = "") -> bool:
-        """
-        按 config.STOP_COMMAND 决定发什么命令：
-          "disconnect" → 00（退出PC，设备回待机）
-          "reset"      → 01（复位，设备保持 PC 就绪）
-          "none"       → 不发
-        """
         if self._use_simulation or not self._serial_ready:
             return False
 
         suffix = f"（{reason}）" if reason else ""
+
+        if self._device_type == "bpa700":
+            self._log(f"■ 停止 BPA700 测试{suffix}")
+            self.worker.send(build_disconnect())
+            return True
 
         if STOP_COMMAND == "none":
             self._log(f"■ 停止（未发命令）{suffix}")
@@ -1300,7 +1480,6 @@ class MainWindow(QMainWindow):
             self.worker.send(build_reset())
             return True
 
-        # 默认：disconnect
         self._log(f"■ 发送：退出PC (00 00 00 00 00 00 00 00){suffix}")
         self.worker.send(build_disconnect())
         return True
@@ -1315,8 +1494,8 @@ class MainWindow(QMainWindow):
             self._deadline = 0.0
             self._stage = STAGE_IDLE
             self.timer.stop()
-            self._first_frame_timer.stop()      # ★ 新增
-            self._first_frame_received = False  # ★ 新增
+            self._first_frame_timer.stop()
+            self._first_frame_received = False
             self.chart.stop()
             self.worker.stop_simulation()
         if self._batch_runner:
@@ -1324,6 +1503,12 @@ class MainWindow(QMainWindow):
 
     def _start_batch_round(self, params: dict):
         idx = params.get("_batch_index", 0)
+
+        if self._device_type == "bpa700":
+            # BPA700 无复位序列，直接起测
+            self._start_test_run(params)
+            return
+
         if idx == 0 or self._use_simulation or not self._serial_ready:
             self._start_test_run(params)
         else:
@@ -1351,12 +1536,13 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         try:
             self._pending_test_params = None
-            self._close_log_stream()          # ★ 关闭日志流
+            self._close_log_stream()
             if self._in_batch:
                 self._on_batch_stop_requested()
             self._shutdown_hardware("关闭窗口")
-            self.worker.shutdown()
-            self.worker.wait(1500)
+            if self.worker is not None:
+                self.worker.shutdown()
+                self.worker.wait(1500)
         except Exception:
             pass
         super().closeEvent(event)

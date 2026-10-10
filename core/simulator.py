@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """
 simulator.py — 模拟设备（独立模块）
 
@@ -13,7 +13,7 @@ import time
 import math
 import random
 
-from config import PROTOCOL
+from core.config import PROTOCOL
 
 
 # ── 时序参数（秒）───────────────────────────────

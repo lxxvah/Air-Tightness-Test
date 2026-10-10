@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """
 pressure_chart.py — 实时压力曲线（独立模块）
 
@@ -20,7 +20,7 @@ from PySide6.QtCore import Qt, QPointF
 from PySide6.QtGui import QFont, QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget, QSizePolicy
 
-from config import COLORS as C, TEST_DEFAULTS
+from core.config import COLORS as C, TEST_DEFAULTS
 
 
 class PressureChart(QWidget):

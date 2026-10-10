@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """
 serial_dialog.py — 串口连接配置对话框
 
@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QComboBox, QPushButton, QLabel, QMessageBox,
 )
 
-from config import COLORS as C, SERIAL_DEFAULTS, DEVICE_IDENTIFICATION as DEVID
+from core.config import COLORS as C, SERIAL_DEFAULTS, DEVICE_IDENTIFICATION as DEVID
 
 try:
     from serial.tools import list_ports
@@ -177,7 +177,7 @@ class SerialDialog(QDialog):
 
     # ── 自动识别（按 VID/PID 定位，不做协议探测）───────
     def _auto_detect(self):
-        from serial_worker import find_device_ports, list_all_ports
+        from core.serial_worker import find_device_ports, list_all_ports
 
         ports = find_device_ports()
         source = "VID/PID"

@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """
 about_dialog.py — "关于"对话框
 
@@ -15,10 +15,10 @@ from PySide6.QtWidgets import (
     QTextBrowser, QFrame,
 )
 
-from config import COLORS as C
+from core.config import COLORS as C
 
 
-APP_NAME    = "Air Tightness Test  作者：得鹿梦鱼"
+APP_NAME    = "漏气率测试  作者：得鹿梦鱼"
 APP_VERSION = "v1.0"
 
 # ── 正文内容（HTML）──────────────────────────────────────────
@@ -27,7 +27,7 @@ _ABOUT_HTML = f"""
     {APP_NAME} · {APP_VERSION}
 </h2>
 <p style="margin:0 0 18px 0; color:{C['body_mid']}; font-size:13px;">
-    配合有 JJG692-2010 标准的气密性测试仪使用，用于气密性测量的参数配置、实时监控与结果记录。
+    配合有 JJG692-2010 标准的漏气率测试仪使用，用于漏气率测量的参数配置、实时监控与结果记录。
 </p>
 
 <h3 style="margin:0 0 6px 0; color:{C['ink']}; font-size:15px;">功能介绍</h3>

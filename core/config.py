@@ -505,6 +505,17 @@ QLabel#SectionTitle {{ color: {COLORS['ink']};  }}   /* "参数设置" 等标题
 QLabel#Caption      {{ color: {COLORS['mute']}; font-size: 12px; }}
 """
 
+# ═══════════════════════════════════════════════════════════════════
+# 十二、BPA700_DEFAULTS — BPA700 专用参数
+# ═══════════════════════════════════════════════════════════════════
+BPA700_DEFAULTS = {
+    "calibration_enabled": False,        # BPA校准勾选框默认状态
+    "calibration":         0.0,          # 补偿值 mmHg/min
+    "calibration_range":   (0.0, 100.0),
+
+    "measure_time":        60,            # 单次/批量量测时间默认值（秒）
+    "measure_time_range":  (1, 999),
+}
 
 # ═══════════════════════════════════════════════════════════════════
 # STOP_COMMAND — 批量窗口"停止"按钮发送的命令

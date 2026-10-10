@@ -5,7 +5,7 @@ a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    datas=[],
+    datas=[('sdk\\BPA700\\BPA700x64.dll', 'sdk\\BPA700'), ('sdk\\BPA700\\BPA700x86.dll', 'sdk\\BPA700'), ('sdk\\BPA700\\BPA700.py', 'sdk\\BPA700')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

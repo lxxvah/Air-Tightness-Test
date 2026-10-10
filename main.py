@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """main.py — 应用入口"""
 
 import math
@@ -10,8 +10,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QApplication
 
-from config import GLOBAL_QSS
-from main_window import MainWindow
+from core.config import GLOBAL_QSS
+from ui.main_window import MainWindow
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -149,7 +149,7 @@ def main():
     app.setWindowIcon(_make_app_icon())
 
     app.setStyleSheet(GLOBAL_QSS)
-    app.setApplicationName("气密性测试")
+    app.setApplicationName("漏气率测试")
 
     win = MainWindow()
     win.show()
