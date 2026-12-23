@@ -10,7 +10,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QApplication
 
-from core.config import GLOBAL_QSS
+from core import config as cfg
 from ui.main_window import MainWindow
 
 
@@ -148,7 +148,14 @@ def main():
     # ★ 应用图标：一次性设置，作用于所有窗口
     app.setWindowIcon(_make_app_icon())
 
-    app.setStyleSheet(GLOBAL_QSS)
+    # ★ 读取上次保存的缩放，并应用
+    cfg.APP_SCALE = cfg.load_saved_scale()
+
+    f2 = app.font()
+    f2.setPixelSize(cfg.px(cfg.BASE_FONT_PX))
+    app.setFont(f2)
+
+    app.setStyleSheet(cfg.build_global_qss())
     app.setApplicationName("漏气率测试")
 
     win = MainWindow()

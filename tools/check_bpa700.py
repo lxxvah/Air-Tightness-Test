@@ -1,205 +1,309 @@
 ﻿# -*- coding: utf-8 -*-
 """
-check_bpa700.py — BPA700 连接自检脚本
+tools/check_all.py — BPA700 底层 + UI 一次性诊断
 
-跑法（任选）：
-    cd D:\Python\nibp_tester
-    python tools\check_bpa700.py
+把 check_bpa700.py 的底层检查和 diagnose_bpa700_ui.py 的 UI 探针合并。
 
-    # 或者
-    cd D:\Python\nibp_tester\tools
-    python check_bpa700.py
+跑法：
+    python tools/check_all.py
 
-脚本会自动把项目根加进 sys.path，所以从哪跑都行。
+输出：
+    控制台 + tools/check_all_report.log
 """
 
-# ── 自动把项目根加到 sys.path（无论从哪跑都能 import sdk / core）──
+import io
 import os
 import sys
+import struct
+import platform
+import traceback
+from datetime import datetime
+from ctypes import c_uint, c_double, c_int, c_bool, CFUNCTYPE, cdll
 
+# ── 项目根入 sys.path ──
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-# ── 标准库 ──
-import struct
-import platform
-import traceback
-from ctypes import c_uint, c_double, c_int, c_bool, CFUNCTYPE, cdll
-
-SEP = "=" * 60
+_LOG = []
 
 
-def step(n, title):
-    print(f"\n{SEP}\n[{n}] {title}\n{SEP}")
+def log(msg, level="INFO"):
+    ts = datetime.now().strftime("%H:%M:%S.%f")[:-3]
+    line = f"[{ts}] [{level}] {msg}"
+    _LOG.append(line)
+    print(line)
 
 
-def main():
-    # ─────────────────────────────────────────────
-    step(1, "Python 环境")
-    print(f"Python 版本  : {sys.version.split()[0]}")
-    print(f"解释器位数   : {struct.calcsize('P') * 8} bit")
-    print(f"操作系统     : {platform.system()} {platform.machine()}")
-    print(f"当前工作目录 : {os.getcwd()}")
-    print(f"脚本所在目录 : {_HERE}")
-    print(f"项目根       : {_ROOT}")
+def sec(title):
+    log("═" * 64, "SEC")
+    log(f"  {title}", "SEC")
+    log("═" * 64, "SEC")
 
-    bits = struct.calcsize('P') * 8
+
+def save_report():
+    out = os.path.join(_HERE, "check_all_report.log")
+    try:
+        io.open(out, "w", encoding="utf-8").write("\n".join(_LOG))
+        print(f"\n✔ 报告已保存：{out}")
+    except Exception as e:
+        print(f"✘ 保存失败：{e}")
+
+
+# ═══════════════════════════════════════════════════════════════════
+# A. 底层 SDK 检查（同 check_bpa700.py）
+# ═══════════════════════════════════════════════════════════════════
+def part_a_sdk():
+    sec("A. 底层 SDK 检查")
+
+    # A1 环境
+    bits = struct.calcsize("P") * 8
     dll_need = "BPA700x64.dll" if bits == 64 else "BPA700x86.dll"
-    print(f"需要的 DLL   : {dll_need}")
+    log(f"Python {sys.version.split()[0]}  {bits} bit  "
+        f"{platform.system()} {platform.machine()}")
+    log(f"需要 DLL：{dll_need}")
 
-    # ─────────────────────────────────────────────
-    step(2, "导入 sdk.BPA700.BPA700.get_lib_path")
-    lib_path = None
+    # A2 import
     try:
         from sdk.BPA700.BPA700 import get_lib_path
         lib_path = get_lib_path()
-        print(f"✔ 导入成功")
-        print(f"  返回路径 : {lib_path}")
-    except Exception:
-        print("✘ 导入失败")
+        log(f"get_lib_path() = {lib_path}", "OK")
+    except Exception as e:
+        log(f"import BPA700 失败：{e}", "ERR")
         traceback.print_exc()
+        return None
 
-    # 回退：扫常见位置
     if not lib_path or not os.path.isfile(lib_path):
-        print("\n回退：扫描候选路径")
-        candidates = [
-            os.path.join(_ROOT, "sdk", "BPA700", dll_need),
-            os.path.join(_ROOT, "BPA700", dll_need),
-            os.path.join(_ROOT, "SDK", dll_need),
-            os.path.join(_ROOT, dll_need),
-            os.path.join(_HERE, dll_need),
-        ]
-        for c in candidates:
-            print(f"  {'✔' if os.path.isfile(c) else '✘'} {c}")
-        found = next((c for c in candidates if os.path.isfile(c)), None)
-        if not found:
-            print("\n✘ 找不到 DLL，请把 BPA700x64.dll 放到 sdk/BPA700/ 下")
-            return 1
-        lib_path = found
-        print(f"\n✔ 使用找到的 DLL：{lib_path}")
+        cand = os.path.join(_ROOT, "sdk", "BPA700", dll_need)
+        if os.path.isfile(cand):
+            lib_path = cand
+            log(f"回退使用：{lib_path}", "WARN")
+        else:
+            log(f"DLL 不存在：{lib_path}", "ERR")
+            return None
 
-    # ─────────────────────────────────────────────
-    step(3, "DLL 文件存在性")
-    if not os.path.isfile(lib_path):
-        print(f"✘ 文件不存在：{lib_path}")
-        return 1
-    size = os.path.getsize(lib_path)
-    print(f"✔ 文件存在：{lib_path}")
-    print(f"  大小：{size} 字节")
-
-    # ─────────────────────────────────────────────
-    step(4, "cdll.LoadLibrary 加载 DLL")
+    # A3 加载
     try:
         sdk = cdll.LoadLibrary(lib_path)
-        print("✔ DLL 加载成功")
+        log("cdll.LoadLibrary 成功", "OK")
     except Exception as e:
-        print(f"✘ DLL 加载失败：{e}")
-        print("\n常见原因：")
-        print("  · 缺 VC++ 运行库 → 装 https://aka.ms/vs/17/release/vc_redist.x64.exe")
-        print("  · Python 位数与 DLL 不匹配")
-        print("  · DLL 依赖的其它 DLL 缺失")
-        traceback.print_exc()
-        return 1
+        log(f"DLL 加载失败：{e}", "ERR")
+        return None
 
-    # ─────────────────────────────────────────────
-    step(5, "读取 SDK 版本")
-    try:
-        sdk.BPAGetVersion.restype = __import__("ctypes").c_char_p
-        ver = sdk.BPAGetVersion()
-        print(f"✔ SDK 版本：{ver.decode() if ver else '(空)'}")
-    except Exception as e:
-        print(f"⚠ 读取版本失败（不影响后续）：{e}")
-
-    # ─────────────────────────────────────────────
-    step(6, "BPAConnect 连接设备（超时 5 秒）")
+    # A4 连接
     try:
         sdk.BPAConnect.argtypes = [c_uint, c_uint]
         sdk.BPAConnect.restype = c_bool
-        ok = sdk.BPAConnect(c_uint(-1), c_uint(5000))
-        print(f"BPAConnect 返回：{ok}")
+        # ★ 用和 device_manager 一样的 0xFFFFFFFF
+        ok = sdk.BPAConnect(c_uint(0xFFFFFFFF), c_uint(3000))
+        log(f"BPAConnect(0xFFFFFFFF, 3000) = {ok}",
+            "OK" if ok else "ERR")
         if not ok:
-            print("✘ 连接失败")
-            print("\n常见原因：")
-            print("  · 设备没插好 / USB 线坏 → 换线换口")
-            print("  · USB 驱动没装 → 设备管理器看有没有感叹号")
-            print("  · 被官方 PC 软件占用 → 关掉其它 BPA700 软件")
-            print("  · 设备没上电")
-            return 1
-        print("✔ 已连接")
+            log("✘ 底层连接失败 → detect_device 必然回退 nibp", "ERR")
+            return {"connected": False, "lib_path": lib_path, "sdk": sdk}
     except Exception as e:
-        print(f"✘ BPAConnect 调用异常：{e}")
-        traceback.print_exc()
-        return 1
+        log(f"BPAConnect 异常：{e}", "ERR")
+        return {"connected": False, "lib_path": lib_path, "sdk": sdk}
 
-    # ─────────────────────────────────────────────
-    step(7, "读取设备序列号")
+    # A5 序列号（detect_device 二次校验用）
     try:
         sdk.BPAGetSerialNumber.restype = __import__("ctypes").c_char_p
-        sn = sdk.BPAGetSerialNumber()
-        print(f"✔ 序列号：{sn.decode() if sn else '(空)'}")
+        sn_raw = sdk.BPAGetSerialNumber()
+        sn = sn_raw.decode() if sn_raw else ""
+        log(f"序列号：{sn!r}  （空串会导致 detect_device 判定失败）",
+            "OK" if sn.strip() else "ERR")
     except Exception as e:
-        print(f"⚠ 读序列号失败：{e}")
+        log(f"读序列号异常：{e}", "WARN")
+        sn = ""
 
-    # ─────────────────────────────────────────────
-    step(8, "可选：跑一次 5 秒泄漏测试")
-    ans = input("要跑一次泄漏测试吗？(y/N) ").strip().lower()
-    if ans != "y":
-        print("跳过")
-    else:
-        import threading
-        from sdk.BPA700.BPA700 import BPAStatus, BPAValve
-
-        done = threading.Event()
-
-        def cb(status, wait, leakage, cal_pass):
-            if status == BPAStatus.Wait.value:
-                print(f"  wait {wait}s")
-            elif status == BPAStatus.Finish.value:
-                print(f"  finish: leakage = {leakage} mmHg/min, cal_pass = {cal_pass}")
-                done.set()
-
-        try:
-            sdk.BPASetPressureUnit.argtypes = [c_int]
-            sdk.BPASetPressureUnit.restype = c_bool
-            sdk.BPASetPressureUnit(0)  # mmHg
-
-            sdk.BPAEnableAirPort.argtypes = [c_int, c_bool]
-            sdk.BPAEnableAirPort.restype = c_bool
-            sdk.BPAEnableAirPort(BPAValve.Port1.value, True)
-            sdk.BPAEnableAirPort(BPAValve.Port2.value, False)
-            sdk.BPAEnableAirPort(BPAValve.FastValve.value, False)
-            sdk.BPAEnableAirPort(BPAValve.SlowValve.value, False)
-
-            LeakageTestCallback = CFUNCTYPE(None, c_int, c_double, c_double, c_int)
-            leak_cb = LeakageTestCallback(cb)
-
-            sdk.BPARunLeakageTest.argtypes = [c_double, c_int, c_double, LeakageTestCallback]
-            sdk.BPARunLeakageTest.restype = c_bool
-            ok = sdk.BPARunLeakageTest(c_double(100.0), 5, c_double(0.5), leak_cb)
-            print(f"BPARunLeakageTest 返回：{ok}")
-            if ok:
-                print("等待测试结束（最多 60 秒）…")
-                done.wait(60)
-                if not done.is_set():
-                    print("⚠ 60 秒内未收到 Finish，可能设备卡住了")
-        except Exception:
-            traceback.print_exc()
-
-    # ─────────────────────────────────────────────
-    step(9, "清理")
+    # 清理
     try:
         sdk.BPAStopTest.restype = c_bool
         sdk.BPAStopTest()
         sdk.BPAFree()
-        print("✔ 已断开")
+        log("已清理 SDK 连接", "OK")
     except Exception:
         pass
 
-    print(f"\n{SEP}\n✔ 自检结束\n{SEP}")
-    return 0
+    return {"connected": True, "lib_path": lib_path, "sn": sn}
+
+
+# ═══════════════════════════════════════════════════════════════════
+# B. detect_device 真实调用
+# ═══════════════════════════════════════════════════════════════════
+def part_b_detect():
+    sec("B. detect_device() 真实调用")
+    try:
+        from core.device_manager import detect_device
+        r = detect_device()
+        dtype = r[0]
+        log(f"detect_device() → dtype={dtype!r}", "OK" if dtype == "bpa700" else "WARN")
+        if dtype == "nibp":
+            from core.serial_worker import find_device_ports, list_all_ports
+            log(f"  find_device_ports() = {find_device_ports()}")
+            log(f"  list_all_ports()    = {list_all_ports()}")
+            log("  ⚠ BPA700 探测失败，回退串口。原因见 A 段", "WARN")
+        elif dtype == "none":
+            log("  ✘ 什么都没找到", "ERR")
+        return dtype
+    except Exception as e:
+        log(f"detect_device 异常：{e}", "ERR")
+        traceback.print_exc()
+        return None
+
+
+# ═══════════════════════════════════════════════════════════════════
+# C. GUI 探针（查参数区重建）
+# ═══════════════════════════════════════════════════════════════════
+def part_c_gui():
+    sec("C. GUI 参数区重建探针")
+
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtCore import QTimer
+
+    app = QApplication.instance() or QApplication(sys.argv)
+
+    from ui.main_window import MainWindow
+
+    # ── 探针 1：_build_param_grid ──
+    _orig_build = MainWindow._build_param_grid
+
+    def build_probe(self, show_bpa700):
+        log(f"→ _build_param_grid(show_bpa700={show_bpa700})", "SEC")
+        host = getattr(self, "_param_grid_host", None)
+        if host is not None:
+            log(f"   进入时 _param_grid_host.count() = {host.count()}")
+            for i in range(host.count()):
+                it = host.itemAt(i)
+                w = it.widget() if it else None
+                log(f"     [{i}] {type(w).__name__ if w else None}")
+
+        ret = _orig_build(self, show_bpa700)
+
+        if host is not None:
+            log(f"   执行后 _param_grid_host.count() = {host.count()}")
+            if host.count() > 1:
+                log("   ⚠⚠⚠ 布局里有多个 widget，旧 widget 没被摘除 → 重叠！",
+                    "ERR")
+            for i in range(host.count()):
+                it = host.itemAt(i)
+                w = it.widget() if it else None
+                if w is not None:
+                    log(f"     [{i}] {type(w).__name__}  "
+                        f"parent={w.parent().__class__.__name__ if w.parent() else None}  "
+                        f"visible={w.isVisible()}  "
+                        f"geom={w.geometry().getRect()}")
+
+        grid = getattr(self, "inp_grid", None)
+        if grid is not None:
+            cols = getattr(grid, "_columns", [])
+            log(f"   新 grid 列数 = {len(cols)}  列名 = {[c[0] for c in cols]}",
+                "OK" if (show_bpa700 and len(cols) == 5) or
+                       (not show_bpa700 and len(cols) == 4) else "WARN")
+
+        log(f"   inp_duration 类型 = {type(getattr(self, 'inp_duration', None)).__name__}")
+        log(f"   inp_pressure 类型 = {type(getattr(self, 'inp_pressure', None)).__name__}")
+        log(f"   inp_measure_time 类型 = {type(getattr(self, 'inp_measure_time', None)).__name__}")
+        return ret
+
+    MainWindow._build_param_grid = build_probe
+
+    # ── 探针 2：connection_changed ──
+    _orig_init = MainWindow._init_worker
+
+    def init_probe(self, dtype):
+        log(f"→ _init_worker({dtype!r})", "SEC")
+        ret = _orig_init(self, dtype)
+        if self.worker is not None:
+            self.worker.connection_changed.connect(
+                lambda ok, msg: log(f"   [signal] connection_changed({ok}, {msg!r})",
+                                    "OK" if ok else "ERR")
+            )
+            log("   ✔ 已 hook worker.connection_changed")
+        return ret
+
+    MainWindow._init_worker = init_probe
+
+    # ── 启动 GUI，自动点一次 ──
+    win = MainWindow()
+    win.show()
+    log("✔ MainWindow 已创建", "OK")
+
+    def trigger():
+        sec("触发「设备 → 自动识别并连接」")
+        try:
+            win._auto_detect_and_connect()
+        except Exception as e:
+            log(f"触发异常：{e}", "ERR")
+            traceback.print_exc()
+        QTimer.singleShot(2000, lambda: final_check(win, app))
+
+    def final_check(win, app):
+        sec("最终状态")
+        log(f"win._device_type = {win._device_type!r}")
+        log(f"win._serial_ready = {win._serial_ready}")
+        log(f"win.worker = {win.worker!r}")
+
+        grid = getattr(win, "inp_grid", None)
+        if grid is None:
+            log("✘ win.inp_grid = None", "ERR")
+        else:
+            cols = getattr(grid, "_columns", [])
+            log(f"win.inp_grid 列数 = {len(cols)}  列名 = {[c[0] for c in cols]}",
+                "OK" if len(cols) == 5 else "WARN")
+            log(f"  grid.isVisible() = {grid.isVisible()}  "
+                f"geom={grid.geometry().getRect()}")
+
+        host = getattr(win, "_param_grid_host", None)
+        if host is not None:
+            log(f"_param_grid_host.count() = {host.count()}",
+                "OK" if host.count() == 1 else "ERR")
+            if host.count() > 1:
+                log("⚠⚠⚠ 新旧 widget 重叠，需跑补丁 1", "ERR")
+
+        # 扫参数卡里所有可见的 AutoParamGrid
+        try:
+            card = win.inp_grid.parent()
+            while card is not None and getattr(card, "objectName", lambda: "")() != "Card":
+                card = card.parent()
+            if card is not None:
+                from ui.auto_param_grid import AutoParamGrid
+                grids = card.findChildren(AutoParamGrid)
+                log(f"参数卡内 AutoParamGrid 总数 = {len(grids)}", 
+                    "OK" if len(grids) == 1 else "ERR")
+                for i, g in enumerate(grids):
+                    log(f"  [{i}] visible={g.isVisible()}  "
+                        f"cols={len(getattr(g, '_columns', []))}  "
+                        f"geom={g.geometry().getRect()}")
+        except Exception as e:
+            log(f"扫描参数卡异常：{e}", "WARN")
+
+        save_report()
+        app.quit()
+
+    QTimer.singleShot(800, trigger)
+    app.exec()
+
+
+# ═══════════════════════════════════════════════════════════════════
+# main
+# ═══════════════════════════════════════════════════════════════════
+def main():
+    print("═" * 64)
+    print("  BPA700 底层 + UI 一次性诊断")
+    print("═" * 64)
+
+    part_a_sdk()
+    part_b_detect()
+
+    try:
+        part_c_gui()
+    except Exception as e:
+        log(f"GUI 段异常：{e}", "ERR")
+        traceback.print_exc()
+        save_report()
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

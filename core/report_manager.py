@@ -70,18 +70,33 @@ def format_timestamp(dt: datetime) -> str:
 # 单次测试
 # ═══════════════════════════════════════════════════════════════
 def save_single_result(dt_start, pressure, duration, threshold, cuff_name,
-                       stable_pressure, leak_rate, total_time, qualified) -> str:
+                       stable_pressure, leak_rate, total_time, qualified,
+                       measure_time=None) -> str:
+    """
+    measure_time: 可选。BPA700 模式传入量测时间（秒），
+                  此时 duration 视为“不适用”，CSV 用「量测时间」列。
+                  None → 串口模式，保持原「稳压时间」列。
+    """
     r, _ = _ensure_dirs()
-    fn = f"单次测试_{pressure}xmmHg_{duration}s_{format_timestamp(dt_start)}.csv"
+    is_bpa700 = measure_time is not None
+    if is_bpa700:
+        fn = f"单次测试_{pressure}xmmHg_{measure_time}s_{format_timestamp(dt_start)}.csv"
+    else:
+        fn = f"单次测试_{pressure}xmmHg_{duration}s_{format_timestamp(dt_start)}.csv"
     path = os.path.join(r, fn)
 
     tag = "✅ 合格" if qualified else "❌ 不合格"
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
         w.writerow(["参数设置"])
-        w.writerow(["目标压力 (mmHg)", "稳压时间 (s)",
-                    "合格阈值 (mmHg/min)", "袖带类型"])
-        w.writerow([pressure, duration, f"{threshold:.2f}", cuff_name])
+        if is_bpa700:
+            w.writerow(["目标压力 (mmHg)", "量测时间 (s)",
+                        "合格阈值 (mmHg/min)", "袖带类型"])
+            w.writerow([pressure, measure_time, f"{threshold:.2f}", cuff_name])
+        else:
+            w.writerow(["目标压力 (mmHg)", "稳压时间 (s)",
+                        "合格阈值 (mmHg/min)", "袖带类型"])
+            w.writerow([pressure, duration, f"{threshold:.2f}", cuff_name])
         w.writerow([])
         w.writerow(["测试结果"])
         w.writerow(["稳定压力 (mmHg)", "漏气率 (mmHg/min)",

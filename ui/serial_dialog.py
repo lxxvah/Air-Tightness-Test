@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QComboBox, QPushButton, QLabel, QMessageBox,
 )
 
-from core.config import COLORS as C, SERIAL_DEFAULTS, DEVICE_IDENTIFICATION as DEVID
+from core.config import COLORS as C, SERIAL_DEFAULTS, DEVICE_IDENTIFICATION as DEVID, px
 
 try:
     from serial.tools import list_ports
@@ -55,8 +55,8 @@ class SerialDialog(QDialog):
         return (
             f"QPushButton {{"
             f"  background:{C['canvas']}; color:{C['ink']};"
-            f"  border:1px solid {C['hairline']}; border-radius:4px;"
-            f"  padding: 0 16px; font-size:13px; font-weight:500; }}"
+            f"  border:1px solid {C['hairline']}; border-radius:{px(4)}px;"
+            f"  padding: 0 16px; font-size:{px(13)}px; font-weight:500; }}"
             f"QPushButton:hover {{ border-color:{C['ink']}; }}"
             f"QPushButton:pressed {{ background:#f5f5f5; }}")
 
@@ -64,29 +64,29 @@ class SerialDialog(QDialog):
         return (
             f"QPushButton {{"
             f"  background:{C['primary']}; color:{C['on_primary']};"
-            f"  border:none; border-radius:4px;"
-            f"  padding: 0 20px; font-size:14px; font-weight:500; }}"
+            f"  border:none; border-radius:{px(4)}px;"
+            f"  padding: 0 20px; font-size:{px(14)}px; font-weight:500; }}"
             f"QPushButton:hover {{ background:{C['ink_strong']}; }}"
             f"QPushButton:pressed {{ background:#000000; }}")
 
     # ── UI ──────────────────────────────────────────────
     def _build_ui(self):
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 20, 24, 20)
-        lay.setSpacing(12)
+        lay.setContentsMargins(px(24), px(20), px(24), px(20))
+        lay.setSpacing(px(12))
 
         # ── 顶栏：SERIAL CONNECTION + 连接串口 ──
         head = QHBoxLayout()
-        head.setSpacing(16)
+        head.setSpacing(px(16))
 
         eb = QLabel("SERIAL CONNECTION")
-        eb.setStyleSheet(f"color:{C['mute']}; font-size:12px; font-weight:500;")
+        eb.setStyleSheet(f"color:{C['mute']}; font-size:{px(12)}px; font-weight:500;")
         f = QFont(); f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.5)
         eb.setFont(f)
         head.addWidget(eb)
 
         title = QLabel("连接串口")
-        title.setStyleSheet(f"color:{C['ink']}; font-size:20px; font-weight:500;")
+        title.setStyleSheet(f"color:{C['ink']}; font-size:{px(20)}px; font-weight:500;")
         head.addWidget(title)
 
         head.addStretch()
@@ -133,7 +133,7 @@ class SerialDialog(QDialog):
 
         # ── 底部按钮（靠右）──
         btns = QHBoxLayout()
-        btns.setSpacing(10)
+        btns.setSpacing(px(10))
         btns.addStretch()
 
         self.btn_cancel = QPushButton("取消")
@@ -155,7 +155,7 @@ class SerialDialog(QDialog):
         lbl = QLabel(text)
         # 字号与输入框一致（14px）
         lbl.setStyleSheet(
-            f"color:{C['body_mid']}; font-size:14px; font-weight:500;")
+            f"color:{C['body_mid']}; font-size:{px(14)}px; font-weight:500;")
         return lbl
 
     # ── 串口枚举 ─────────────────────────────────────────

@@ -5,7 +5,9 @@
 
 #define MyAppName        "漏气率测试"
 #define MyAppNameEn      "AirTightnessTest"
-#define MyAppVersion     "1.1.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.1.0"
+#endif
 #define MyAppPublisher   "得鹿梦鱼"
 #define MyAppExeName     "AirTightnessTest.exe"
 #define MySourceDir      "..\dist\AirTightnessTest"

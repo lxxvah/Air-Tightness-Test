@@ -20,7 +20,7 @@ from PySide6.QtCore import Qt, QPointF
 from PySide6.QtGui import QFont, QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget, QSizePolicy
 
-from core.config import COLORS as C, TEST_DEFAULTS
+from core.config import COLORS as C, TEST_DEFAULTS, px
 
 
 class PressureChart(QWidget):
@@ -30,7 +30,8 @@ class PressureChart(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumHeight(240)
+        # ★ 最小高度跟随缩放
+        self.setMinimumHeight(px(240))
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
         self._data: deque = deque(maxlen=self.MAX_POINTS)
@@ -93,18 +94,22 @@ class PressureChart(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.fillRect(self.rect(), QColor(C["canvas"]))
 
-        L, R, T, B = 54, 18, 18, 30
+        L, R, T, B = px(54), px(18), px(18), px(30)
         plot = self.rect().adjusted(L, T, -R, -B)
         if plot.width() < 20 or plot.height() < 20:
             return
 
-        y_max = max(self._target * 1.25, 320)
+        # ★ y_max 动态扩展：如果实际压力超过 target*1.25，按最大压力扩展（BUG 10）
+        data_max = 0.0
+        if self._data:
+            data_max = max(v for _, v in self._data)
+        y_max = max(self._target * 1.25, data_max * 1.08, 320)
         y_min = 0
 
         grid_pen = QPen(QColor("#f0f0f0"))
-        grid_pen.setWidth(1)
+        grid_pen.setWidth(max(1, px(1)))
         tick_font = QFont()
-        tick_font.setPixelSize(10)
+        tick_font.setPixelSize(px(10))
         p.setFont(tick_font)
 
         n = 4

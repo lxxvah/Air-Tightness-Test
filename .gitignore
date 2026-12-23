@@ -7,6 +7,7 @@ __pycache__/
 *.egg-info/
 dist/
 build/
+packages/
 .eggs/
 
 # 虚拟环境

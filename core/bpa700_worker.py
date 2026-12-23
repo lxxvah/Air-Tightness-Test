@@ -1,14 +1,15 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
-bpa700_worker.py — BPA700 适配层
-信号接口与 SerialWorker 完全一致，主窗口无需感知差异。
+bpa700_worker.py — BPA700 适配层（最终定稿完美版）
 
-★ 关键：
-  1. CFUNCTYPE 回调对象保存为实例属性，防止被 GC 回收导致 DLL 段错误
-  2. 回调里加 try/except，绝不让异常逃逸到 DLL 线程
-  3. 新增 start_leak_test(params) 公开方法，由 main_window 在 BPA700 模式下调用
+功能：
+  1. 完全不依赖 SDK 的 Stable/Finish 状态延迟，用物理压力跌落算法判定。
+  2. 识别充气、稳压、测试、放气、完成。
+  3. 透传真实充气、稳压、泄气耗时，供主窗口学习。
 """
+
 import time
+import traceback
 from ctypes import c_uint, c_double
 
 from PySide6.QtCore import QThread, Signal
@@ -33,28 +34,39 @@ class BPA700Worker(QThread):
         self._device = None
         self._running = False
 
-        # 共享状态（回调写，主循环读）
         self._latest_pressure = 0.0
         self._latest_leakage  = 0.0
         self._latest_status   = BPAStatus.Idle.value
         self._latest_wait     = 0.0
 
-        # ★ 回调对象保存为实例属性，防止 GC
         self._leak_cb   = LeakageTestCallback(self._on_leakage)
         self._sample_cb = SamplingCallback(self._on_sampling)
 
         self._target_pressure = 0.0
         self._duration        = 0.0
-        self._test_start_t    = 0.0
         self._test_active     = False
+
+        # 关键时间点
+        self._t_start         = 0.0   # 测试启动
+        self._t_reached       = 0.0   # 压力达到目标
+        self._t_stable        = 0.0   # 稳压结束（开始测试）
+        self._t_leak          = 0.0   # 判定放气（收到 Finish 或压力跌落 1.5）
+        self._t_leak_end      = 0.0   # 放气结束（跌破 2.0）
+
+        # 缓冲与数据
+        self._stable_pressure = 0.0
+        self._pressure_hist   = []
 
         self._pending_connect    = None
         self._pending_disconnect = False
 
     # ══════════════════════════════════════════════════════════
-    # 公开接口（与 SerialWorker 对齐）
+    # 公开接口
     # ══════════════════════════════════════════════════════════
     def connect_port(self, port=None, baudrate=None, timeout=None):
+        if port is not None and not isinstance(port, int):
+            self.connection_changed.emit(False, f"非整数端口（{port!r}）")
+            return
         self._pending_connect = (port if port is not None else -1,
                                  timeout if timeout is not None else 5000)
 
@@ -62,40 +74,34 @@ class BPA700Worker(QThread):
         self._pending_disconnect = True
 
     def send(self, data: bytes):
-        """
-        保留原字节流入口（用于停止 / 断开）：
-          00 00 ... → 停止测试
-          01 00 ... → 忽略
-          04 13 ... → 旧格式，兼容性启动测试（一般不用）
-        """
         if len(data) == 6 and data[0] == PROTOCOL["cmd_function_id"]:
-            pressure = (data[3] << 8) | data[4]
-            duration = data[5]
-            self._start_leak_test(pressure, duration, 0.0)
+            p = (data[3] << 8) | data[4]
+            d = data[5]
+            self._start_leak_test(p, d, 0.0)
         elif data == PROTOCOL["cmd_exit_pc"]:
             self._stop_test()
+            # ★ 停止后释放 SDK 句柄，避免下次自动识别复用时状态不干净
+            self._pending_disconnect = True
 
     def start_leak_test(self, params: dict):
-        """
-        BPA700 专用入口（main_window 在 BPA700 模式下调用）。
-        params:
-            pressure     (float) 目标压力 mmHg
-            measure_time (int)   量测时间 秒
-            calibration  (float) BPA 自漏率补偿 mmHg/min
-        """
-        pressure     = float(params.get("pressure", 0))
-        measure_time = int(params.get("measure_time", 3))
-        calibration  = float(params.get("calibration", 0.0))
-        self._start_leak_test(pressure, measure_time, calibration)
+        self._start_leak_test(
+            float(params.get("pressure", 0)),
+            int(params.get("measure_time", 3)),
+            float(params.get("calibration", 0.0))
+        )
 
     def shutdown(self):
         self._running = False
+
+    def set_watchdog(self, enabled: bool):
+        pass
 
     # ══════════════════════════════════════════════════════════
     # 主循环
     # ══════════════════════════════════════════════════════════
     def run(self):
         self._running = True
+        last_emit = 0.0
         while self._running:
             if self._pending_connect:
                 port, timeout = self._pending_connect
@@ -104,23 +110,28 @@ class BPA700Worker(QThread):
 
             if self._pending_disconnect:
                 self._pending_disconnect = False
-                self._do_disconnect()
+                self._do_disconnect(clear_cache=True)
 
-            if self._device and self._test_active:
-                self._emit_frame()
+            now = time.time()
+            if self._device and (now - last_emit) >= 0.2:
+                last_emit = now
+                try:
+                    self._emit_frame()
+                except Exception as e:
+                    print(f"[BPA700] _emit_frame 异常：{e}")
 
             time.sleep(0.03)
 
-        self._do_disconnect()
+        self._do_disconnect(clear_cache=False)
 
     # ══════════════════════════════════════════════════════════
-    # 连接管理
+    # 连接
     # ══════════════════════════════════════════════════════════
     def _do_connect(self, port, timeout):
         try:
             try:
-                from core.device_manager import take_cached_bpa700
-                self._device = take_cached_bpa700()
+                from core.device_manager import get_cached_bpa700
+                self._device = get_cached_bpa700()
             except Exception:
                 self._device = None
 
@@ -130,6 +141,11 @@ class BPA700Worker(QThread):
                     self.connection_changed.emit(False, "BPA700 连接失败")
                     self._device = None
                     return
+                try:
+                    from core import device_manager
+                    device_manager._bpa700_cached = self._device
+                except Exception:
+                    pass
 
             self._device.set_pressure_unit(PressureUnit.mmHg.value)
             self._device.enable_air_port(BPAValve.Port1.value, True)
@@ -140,10 +156,11 @@ class BPA700Worker(QThread):
             sn = self._device.get_serial_number()
             self.connection_changed.emit(True, f"BPA700 已连接（{sn}）")
         except Exception as e:
-            self.connection_changed.emit(False, f"BPA700 连接异常：{e}")
+            self.connection_changed.emit(False, f"连接异常：{e}")
             self._device = None
 
-    def _do_disconnect(self):
+    def _do_disconnect(self, clear_cache: bool = True):
+        was = self._device is not None
         if self._device:
             try:
                 self._device.stop_test()
@@ -153,26 +170,39 @@ class BPA700Worker(QThread):
                 pass
             self._device = None
             self._test_active = False
+        if clear_cache:
+            try:
+                from core import device_manager
+                device_manager._bpa700_cached = None
+            except Exception:
+                pass
+        if was:
             self.connection_changed.emit(False, "BPA700 已断开")
 
     # ══════════════════════════════════════════════════════════
-    # 泄漏测试
+    # 测试
     # ══════════════════════════════════════════════════════════
-    def _start_leak_test(self, pressure: float, measure_time: int,
-                         calibration: float = 0.0):
+    def _start_leak_test(self, pressure, measure_time, calibration=0.0):
         if not self._device:
             self.error_occurred.emit("BPA700 未连接")
             return
 
         self._target_pressure = float(pressure)
         self._duration        = float(measure_time)
-        self._test_start_t    = time.time()
         self._test_active     = True
 
-        # 清空旧状态
+        self._t_start         = time.time()
+        self._t_reached       = 0.0
+        self._t_stable        = 0.0
+        self._t_leak          = 0.0
+        self._t_leak_end      = 0.0
+        self._stable_pressure = 0.0
+        self._pressure_hist   = []
+
         self._latest_pressure = 0.0
         self._latest_leakage  = 0.0
         self._latest_status   = BPAStatus.Idle.value
+        self._latest_wait     = 0.0
 
         try:
             self._device.start_sampling(self._sample_cb)
@@ -185,10 +215,11 @@ class BPA700Worker(QThread):
                 c_double(calibration), self._leak_cb
             )
             if not ok:
-                self.error_occurred.emit("BPA700 启动泄漏测试失败")
+                self.error_occurred.emit("启动泄漏测试失败")
                 self._test_active = False
         except Exception as e:
-            self.error_occurred.emit(f"启动泄漏测试异常：{e}")
+            traceback.print_exc()
+            self.error_occurred.emit(f"启动异常：{e}")
             self._test_active = False
 
     def _stop_test(self):
@@ -200,62 +231,132 @@ class BPA700Worker(QThread):
                 pass
         self._test_active = False
 
-    # ══════════════════════════════════════════════════════════
-    # 与 SerialWorker 接口对齐
-    # ══════════════════════════════════════════════════════════
     def stop_simulation(self):
-        """BPA700 没有模拟模式，等同于停止测试。"""
         self._stop_test()
 
-    def start_simulation(self, pressure: int, duration: int):
-        """BPA700 走真实硬件；退化为启动泄漏测试。"""
+    def start_simulation(self, pressure, duration):
         self._start_leak_test(float(pressure), int(duration), 0.0)
 
     # ══════════════════════════════════════════════════════════
-    # SDK 回调 —— 绝不让异常逃逸到 DLL 线程
+    # SDK 回调
     # ══════════════════════════════════════════════════════════
     def _on_leakage(self, status, wait_time, leakage, calibration_pass):
         try:
             self._latest_status  = status
             self._latest_wait    = wait_time
             self._latest_leakage = leakage
+
+            # 收到 Finish 信号，直接标记泄气开始
+            if status == BPAStatus.Finish.value and self._t_leak <= 0:
+                self._t_leak = time.time()
         except Exception:
             pass
 
     def _on_sampling(self, pressure):
         try:
+            now = time.time()
             self._latest_pressure = pressure
+
+            # 1. 记录充气到达目标点
+            if (self._t_reached <= 0
+                    and self._target_pressure > 0
+                    and pressure >= self._target_pressure):
+                self._t_reached = now
+
+            # 2. 判定稳压结束（开始测试）
+            if self._t_reached > 0 and self._t_stable <= 0:
+                self._pressure_hist.append(pressure)
+                if len(self._pressure_hist) > 10:
+                    self._pressure_hist.pop(0)
+
+                if len(self._pressure_hist) >= 10:
+                    p_max = max(self._pressure_hist)
+                    p_min = min(self._pressure_hist)
+                    # 波动 < 5.0 mmHg 视为压力稳定（气泵停止后正常微抖）
+                    if p_max - p_min < 5.0:
+                        self._t_stable = now
+                        self._stable_pressure = (
+                            sum(self._pressure_hist)
+                            / len(self._pressure_hist))
+
+            # 3. 测试结束判定：必须严格满足测量时长（比如6秒），然后才可以准备放气
+            if self._t_stable > 0 and self._t_leak <= 0:
+                test_elapsed = now - self._t_stable
+                # 只要时间跑够了，就算没有收到 Finish，也准备进入放气
+                if test_elapsed >= self._duration:
+                    self._t_leak = now
+
+            # 4. 判定放气结束（跌破 2.0）
+            if self._t_stable > 0 and self._t_leak_end <= 0:
+                if pressure <= 2.0:
+                    self._t_leak_end = now
+                    if self._t_leak <= 0:
+                        self._t_leak = now
+
         except Exception:
             pass
 
     # ══════════════════════════════════════════════════════════
-    # 构造统一 frame
+    # 构造 frame
     # ══════════════════════════════════════════════════════════
     def _emit_frame(self):
         pressure = self._latest_pressure
         leakage  = self._latest_leakage
-        status   = self._latest_status
+        now      = time.time()
 
-        status_map = {
-            BPAStatus.Idle.value:   PROTOCOL["status_waiting"],
-            BPAStatus.Wait.value:   PROTOCOL["status_waiting"],
-            BPAStatus.Busy.value:   PROTOCOL["status_running"],
-            BPAStatus.Stable.value: PROTOCOL["status_running"],
-            BPAStatus.Finish.value: PROTOCOL["status_complete"],
-        }
-        proto_status = status_map.get(status, PROTOCOL["status_waiting"])
-        elapsed = time.time() - self._test_start_t
+        if self._t_reached <= 0:
+            stage = "充气中"
+            total_time = int(now - self._t_start) if self._t_start > 0 else 0
+            proto_status = PROTOCOL["status_running"]
+        elif self._t_stable <= 0:
+            stage = "稳压中"
+            total_time = int(now - self._t_reached)
+            proto_status = PROTOCOL["status_running"]
+        elif self._t_leak_end > 0:
+            stage = "测试完成"
+            total_time = (int(self._t_leak - self._t_stable)
+                          if self._t_leak > 0
+                          else int(now - self._t_stable))
+            proto_status = PROTOCOL["status_complete"]
+        elif self._t_leak > 0:
+            stage = "放气中"
+            total_time = int(self._t_leak - self._t_stable)
+            proto_status = PROTOCOL["status_running"]
+        else:
+            stage = "测试中"
+            total_time = int(now - self._t_stable)
+            proto_status = PROTOCOL["status_running"]
+
+        stable = (self._stable_pressure
+                  if self._stable_pressure > 0
+                  else self._target_pressure)
+
+        # ★ 三个真实耗时字段
+        inflate_time = (self._t_reached - self._t_start
+                        if self._t_reached > 0 else 0.0)
+        stable_time  = (self._t_stable - self._t_reached
+                        if self._t_stable > 0 and self._t_reached > 0 else 0.0)
+        release_time = (self._t_leak_end - self._t_leak
+                        if self._t_leak_end > 0 and self._t_leak > 0 else 0.0)
 
         frame = {
             "status":          proto_status,
-            "status_name":     PROTOCOL["status_names"].get(proto_status, "未知"),
+            "status_name":     stage,
             "pressure":        pressure,
-            "stable_pressure": self._target_pressure,
+            "stable_pressure": stable,
             "leak_rate":       leakage,
-            "total_time":      int(elapsed),
+            "total_time":      total_time,
+            "inflate_time":    inflate_time,   # 充气耗时
+            "stable_time":     stable_time,    # 稳压耗时
+            "release_time":    release_time,   # 泄气耗时
             "raw":             b"",
         }
         self.frame_received.emit(frame)
 
-        if status == BPAStatus.Finish.value:
+        if (proto_status == PROTOCOL["status_complete"]
+                and self._test_active):
             self._test_active = False
+            try:
+                self.stop_simulation()
+            except Exception:
+                pass

@@ -44,6 +44,7 @@ class BatchRunner(QObject):
 
         # ── 本轮收尾等待状态 ──
         self._waiting_round_end: bool = False
+        self._round_already_ended: bool = False   # ★ 曲线先停的标记
 
         # 间隔定时器（驱动下一轮）
         self._timer = QTimer(self)
@@ -135,7 +136,20 @@ class BatchRunner(QObject):
             self._finish("失败中止")
             return
 
-        # 等本轮曲线自然结束
+        # ★ 如果曲线先停了（on_round_ended 已到过），直接进下一轮（BUG 14）
+        if self._round_already_ended:
+            self._round_already_ended = False
+            self._waiting_round_end = False
+            self._settle_timer.stop()
+            if self._current >= self._total:
+                self._finish("全部完成")
+                return
+            delay_ms = int(self._options.get("interval", 3.0) * 1000)
+            self.log.emit(f"   曲线已停，等待 {delay_ms / 1000:.1f}s 后继续 …")
+            self._timer.start(max(100, delay_ms))
+            return
+
+        # 否则等本轮曲线自然结束
         self._waiting_round_end = True
         timeout_ms = self._options.get("settle_timeout_ms", SETTLE_TIMEOUT_MS)
         self._settle_timer.start(timeout_ms)
@@ -145,7 +159,12 @@ class BatchRunner(QObject):
         """
         由 MainWindow 调用：本轮单次测试的曲线已自然结束。
         """
-        if not self._active or not self._waiting_round_end:
+        if not self._active:
+            return
+
+        # ★ 曲线先停，还没收到 on_test_finished，先记标记（BUG 14）
+        if not self._waiting_round_end:
+            self._round_already_ended = True
             return
 
         self._waiting_round_end = False
@@ -187,5 +206,6 @@ class BatchRunner(QObject):
         self._timer.stop()
         self._settle_timer.stop()
         self._waiting_round_end = False
+        self._round_already_ended = False
         self.log.emit(f"╚═ 批量测试结束（{reason}）═")
         self.batch_finished.emit(reason)

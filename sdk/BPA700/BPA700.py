@@ -70,29 +70,6 @@ def get_lib_path():
         lib_base = os.path.dirname(sys.executable)
     else:
         lib_base = os.path.dirname(os.path.abspath(__file__))
-    lib_base = os.path.join(lib_base, "BPA700")
-    if platform.system() == 'Windows':
-        if struct.calcsize("P") == 4:
-            lib_name = "BPA700x86.2.dll"
-        else:
-            lib_name = "BPA700x64.2.dll"
-    elif platform.machine() == 'aarch64':
-        lib_name = "libbpa700rpix64.2.so"
-    elif platform.machine() == 'armv7l':
-        lib_name = "libbpa700rpix86.2.so"
-    elif platform.machine() == 'x86_64':
-        lib_name = "libbpa700x64.2.so"
-    else:
-        lib_name = "libbpa700x86.2.so"
-            
-    return os.path.join(lib_base, lib_name)
-
-def get_lib_path():
-    import sys
-    if getattr(sys, "frozen", False):
-        lib_base = os.path.dirname(sys.executable)
-    else:
-        lib_base = os.path.dirname(os.path.abspath(__file__))
     if platform.system() == 'Windows':
         if struct.calcsize("P") == 4:
             lib_name = "BPA700x86.dll"

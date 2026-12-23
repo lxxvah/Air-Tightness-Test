@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 from core.config import (
     COLORS as C, PROTOCOL, TEST_DEFAULTS, TEST_RANGES, BATCH_DEFAULTS,
     TEST_RUNTIME, BPA700_DEFAULTS,
+    px,   # ★ 全局缩放
 )
 
 from core import report_manager
@@ -35,7 +36,7 @@ class BatchTestDialog(QDialog):
     RESET_TIME_SEC  = 0.4
     OBSERVATION_SEC = TEST_RUNTIME["observation_sec"]
 
-    def __init__(self, base_params: dict, parent=None, device_type: str = "serial"):
+    def __init__(self, base_params: dict, parent=None, device_type: str = "nibp"):
         super().__init__(parent)
         self.setWindowTitle("批量测试")
         self.setModal(False)
@@ -86,52 +87,52 @@ class BatchTestDialog(QDialog):
     # ══════════════════════════════════════════════════════════════
     def _build_ui(self):
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 20, 24, 20)
-        lay.setSpacing(14)
+        lay.setContentsMargins(px(24), px(20), px(24), px(20))
+        lay.setSpacing(px(14))
 
         # ── 顶栏 ──
         head = QHBoxLayout()
-        head.setSpacing(16)
+        head.setSpacing(px(16))
 
         eb = QLabel("BATCH TEST")
-        eb.setStyleSheet(f"color:{C['mute']}; font-size:12px; font-weight:500;")
+        eb.setStyleSheet(f"color:{C['mute']}; font-size:{px(12)}px; font-weight:500;")
         f = QFont(); f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.5)
         eb.setFont(f)
         head.addWidget(eb)
 
         title = QLabel("批量测试")
-        title.setStyleSheet(f"color:{C['ink']}; font-size:20px; font-weight:500;")
+        title.setStyleSheet(f"color:{C['ink']}; font-size:{px(20)}px; font-weight:500;")
         head.addWidget(title)
 
         head.addSpacing(24)
 
         self.dot = QLabel()
-        self.dot.setFixedSize(10, 10)
-        self.dot.setStyleSheet(f"background:{C['mute_soft']}; border-radius:5px;")
+        self.dot.setFixedSize(px(10), px(10))
+        self.dot.setStyleSheet(f"background:{C['mute_soft']}; border-radius:{px(5)}px;")
         head.addWidget(self.dot, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.lbl_batch_status = QLabel("空闲")
         self.lbl_batch_status.setStyleSheet(
-            f"color:{C['ink']}; font-size:13px; font-weight:500;")
+            f"color:{C['ink']}; font-size:{px(13)}px; font-weight:500;")
         head.addWidget(self.lbl_batch_status)
 
         head.addSpacing(20)
 
         self.lbl_round = QLabel("— / —")
         self.lbl_round.setStyleSheet(
-            f"color:{C['body_mid']}; font-size:13px; font-weight:500;")
+            f"color:{C['body_mid']}; font-size:{px(13)}px; font-weight:500;")
         head.addWidget(self.lbl_round)
 
         head.addSpacing(20)
 
         self.lbl_pass = QLabel("✅ 0")
         self.lbl_pass.setStyleSheet(
-            f"color:{C['green']}; font-size:13px; font-weight:600;")
+            f"color:{C['green']}; font-size:{px(13)}px; font-weight:600;")
         head.addWidget(self.lbl_pass)
 
         self.lbl_fail = QLabel("❌ 0")
         self.lbl_fail.setStyleSheet(
-            f"color:{C['red']}; font-size:13px; font-weight:600;")
+            f"color:{C['red']}; font-size:{px(13)}px; font-weight:600;")
         head.addWidget(self.lbl_fail)
 
         head.addStretch()
@@ -139,7 +140,7 @@ class BatchTestDialog(QDialog):
 
         # ── 提示行 ──
         hint = QLabel("压力档 · 每个档位按指定次数循环执行")
-        hint.setStyleSheet(f"color:{C['body_mid']}; font-size:12px;")
+        hint.setStyleSheet(f"color:{C['body_mid']}; font-size:{px(12)}px;")
         lay.addWidget(hint)
 
         # ── 压力档表格 ──
@@ -163,22 +164,22 @@ class BatchTestDialog(QDialog):
         self.step_table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
         self.step_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.step_table.setShowGrid(False)
-        self.step_table.setMinimumHeight(170)
+        self.step_table.setMinimumHeight(px(170))
         self.step_table.setStyleSheet(f"""
             QTableWidget {{
                 background:{C['canvas']};
                 border:1px solid {C['hairline']};
-                border-radius:8px;
-                font-size:13px;
+                border-radius:{px(8)}px;
+                font-size:{px(13)}px;
             }}
             QHeaderView::section {{
                 background:{C['canvas']};
                 color:{C['mute']};
                 border:none;
                 border-bottom:1px solid {C['hairline']};
-                padding:8px 12px;
+                padding:{px(8)}px {px(12)}px;
                 font-weight:500;
-                font-size:12px;
+                font-size:{px(12)}px;
             }}
         """)
         hdr = self.step_table.horizontalHeader()
@@ -190,8 +191,8 @@ class BatchTestDialog(QDialog):
 
         # ── 合并行 ──
         opt_row = QHBoxLayout()
-        opt_row.setSpacing(12)
-        opt_row.setContentsMargins(0, 0, 0, 0)
+        opt_row.setSpacing(px(12))
+        opt_row.setContentsMargins(px(0), px(0), px(0), px(0))
 
         opt_row.addWidget(self._mk_label("间隔 (s)"))
 
@@ -199,7 +200,7 @@ class BatchTestDialog(QDialog):
         self.inp_interval.setRange(0.0, 300.0)
         self.inp_interval.setDecimals(1)
         self.inp_interval.setValue(BATCH_DEFAULTS["interval"])
-        self.inp_interval.setFixedHeight(34)
+        self.inp_interval.setFixedHeight(px(34))
         _w = self.inp_interval.fontMetrics().horizontalAdvance("300.0") + 36
         self.inp_interval.setFixedWidth(_w)
         self.inp_interval.setStyleSheet(self._inline_spin_qss())
@@ -208,44 +209,44 @@ class BatchTestDialog(QDialog):
 
         self.chk_stop = QCheckBox("失败时中止")
         self.chk_stop.setChecked(BATCH_DEFAULTS["stop_on_fail"])
-        self.chk_stop.setStyleSheet(f"color:{C['body']}; font-size:13px;")
+        self.chk_stop.setStyleSheet(f"color:{C['body']}; font-size:{px(13)}px;")
         opt_row.addWidget(self.chk_stop)
 
         opt_row.addStretch(1)
 
         self.lbl_total = QLabel("总次数：0")
         self.lbl_total.setStyleSheet(
-            f"color:{C['ink']}; font-size:13px; font-weight:600;")
+            f"color:{C['ink']}; font-size:{px(13)}px; font-weight:600;")
         opt_row.addWidget(self.lbl_total)
 
         sep1 = QLabel("·")
-        sep1.setStyleSheet(f"color:{C['mute_soft']}; font-size:13px;")
+        sep1.setStyleSheet(f"color:{C['mute_soft']}; font-size:{px(13)}px;")
         opt_row.addWidget(sep1)
 
         self.lbl_estimate = QLabel("预计：—")
         self.lbl_estimate.setStyleSheet(
-            f"color:{C['ink']}; font-size:13px; font-weight:600;")
+            f"color:{C['ink']}; font-size:{px(13)}px; font-weight:600;")
         opt_row.addWidget(self.lbl_estimate)
 
         sep2 = QLabel("·")
-        sep2.setStyleSheet(f"color:{C['mute_soft']}; font-size:13px;")
+        sep2.setStyleSheet(f"color:{C['mute_soft']}; font-size:{px(13)}px;")
         opt_row.addWidget(sep2)
 
         self.lbl_elapsed = QLabel("累计：0 秒")
         self.lbl_elapsed.setStyleSheet(
-            f"color:{C['body_mid']}; font-size:13px; font-weight:600;")
+            f"color:{C['body_mid']}; font-size:{px(13)}px; font-weight:600;")
         opt_row.addWidget(self.lbl_elapsed)
 
         opt_row.addStretch(1)
 
         self.btn_add_step = QPushButton("+  添加压力档")
         self.btn_add_step.setObjectName("ButtonSecondary")
-        self.btn_add_step.setFixedHeight(34)
+        self.btn_add_step.setFixedHeight(px(34))
         self.btn_add_step.setStyleSheet(
             f"QPushButton {{"
             f"  background:{C['canvas']}; color:{C['ink']};"
-            f"  border:1px solid {C['hairline']}; border-radius:4px;"
-            f"  font-size:13px; padding: 4px 14px; }}"
+            f"  border:1px solid {C['hairline']}; border-radius:{px(4)}px;"
+            f"  font-size:{px(13)}px; padding:{px(4)}px {px(14)}px; }}"
             f"QPushButton:hover {{ border-color:{C['ink']}; }}")
         self.btn_add_step.clicked.connect(self._on_add_step)
         opt_row.addWidget(self.btn_add_step)
@@ -260,7 +261,7 @@ class BatchTestDialog(QDialog):
 
         # ── 进度文字 ──
         self.lbl_progress = QLabel("等待开始")
-        self.lbl_progress.setStyleSheet(f"color:{C['body_mid']}; font-size:13px;")
+        self.lbl_progress.setStyleSheet(f"color:{C['body_mid']}; font-size:{px(13)}px;")
         lay.addWidget(self.lbl_progress)
 
         # ── 结果表格 ──
@@ -275,17 +276,17 @@ class BatchTestDialog(QDialog):
             QTableWidget {{
                 background:{C['canvas']};
                 border:1px solid {C['hairline']};
-                border-radius:8px;
-                font-size:13px;
+                border-radius:{px(8)}px;
+                font-size:{px(13)}px;
             }}
             QHeaderView::section {{
                 background:{C['canvas']};
                 color:{C['mute']};
                 border:none;
                 border-bottom:1px solid {C['hairline']};
-                padding:8px 12px;
+                padding:{px(8)}px {px(12)}px;
                 font-weight:500;
-                font-size:12px;
+                font-size:{px(12)}px;
             }}
         """)
         rh = self.result_table.horizontalHeader()
@@ -323,7 +324,7 @@ class BatchTestDialog(QDialog):
     def _mk_label(text: str) -> QLabel:
         lbl = QLabel(text)
         lbl.setStyleSheet(
-            f"color:{C['body_mid']}; font-size:12px; font-weight:500;")
+            f"color:{C['body_mid']}; font-size:{px(12)}px; font-weight:500;")
         return lbl
 
     @staticmethod
@@ -332,9 +333,9 @@ class BatchTestDialog(QDialog):
             f"QDoubleSpinBox {{"
             f"  background:{C['canvas']};"
             f"  border:1px solid {C['hairline']};"
-            f"  border-radius:4px;"
-            f"  padding: 4px 8px;"
-            f"  font-size: 13px; }}"
+            f"  border-radius:{px(4)}px;"
+            f"  padding:{px(4)}px {px(8)}px;"
+            f"  font-size:{px(13)}px; }}"
             f"QDoubleSpinBox:focus {{ border-color:{C['ink']}; }}"
             f"QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{"
             f"  width:0; height:0; border:none; }}")
@@ -369,7 +370,7 @@ class BatchTestDialog(QDialog):
             "stopped": "已停止",
         }
         color = color_map.get(state, C["mute_soft"])
-        self.dot.setStyleSheet(f"background:{color}; border-radius:5px;")
+        self.dot.setStyleSheet(f"background:{color}; border-radius:{px(5)}px;")
         self.lbl_batch_status.setText(text or text_map.get(state, "空闲"))
 
     def _tick_elapsed(self):
@@ -413,10 +414,10 @@ class BatchTestDialog(QDialog):
         if self._is_bpa700:
             w_d = QLabel("BPA700自动稳压")
             w_d.setStyleSheet(
-                f"color:{C['mute']}; font-size:12px;"
+                f"color:{C['mute']}; font-size:{px(12)}px;"
                 f" background:{C['canvas']};"
                 f" border:1px solid {C['hairline']};"
-                f" border-radius:4px; padding: 6px 10px;")
+                f" border-radius:{px(4)}px; padding:{px(6)}px {px(10)}px;")
             w_d.setAlignment(Qt.AlignmentFlag.AlignCenter)
             w_d.setToolTip("BPA700 内部自动稳压")
             self.step_table.setCellWidget(row, self.COL_DURATION, w_d)
@@ -455,8 +456,8 @@ class BatchTestDialog(QDialog):
         btn_del = QPushButton("删除")
         btn_del.setStyleSheet(
             f"QPushButton {{ background:{C['canvas']}; color:{C['ink']};"
-            f" border:1px solid {C['hairline']}; border-radius:4px;"
-            f" font-size:12px; padding: 4px 8px; }}"
+            f" border:1px solid {C['hairline']}; border-radius:{px(4)}px;"
+            f" font-size:{px(12)}px; padding:{px(4)}px {px(8)}px; }}"
             f"QPushButton:hover {{ border-color:{C['ink']}; }}")
         btn_del.clicked.connect(self._on_delete_row)
         self.step_table.setCellWidget(row, self.COL_ACTION, btn_del)
@@ -469,9 +470,9 @@ class BatchTestDialog(QDialog):
             f"QSpinBox, QDoubleSpinBox {{"
             f"  background:{C['canvas']};"
             f"  border:1px solid {C['hairline']};"
-            f"  border-radius:4px;"
-            f"  padding: 4px 8px;"
-            f"  font-size: 12px; }}"
+            f"  border-radius:{px(4)}px;"
+            f"  padding:{px(4)}px {px(8)}px;"
+            f"  font-size:{px(12)}px; }}"
             f"QSpinBox:focus, QDoubleSpinBox:focus {{"
             f"  border-color:{C['ink']}; }}"
             f"QSpinBox::up-button, QSpinBox::down-button,"
@@ -525,6 +526,10 @@ class BatchTestDialog(QDialog):
                 count = cw.value()
                 if self._is_bpa700 and mw:
                     duration = mw.value()
+                    # BPA700 无 300s 观察期，只算量测时间 + 少量余量
+                    total += count
+                    total_time += count * (duration + 30.0)
+                    continue
                 elif hasattr(dw, "value"):
                     duration = dw.value()
                 else:
@@ -557,13 +562,15 @@ class BatchTestDialog(QDialog):
             if self._is_bpa700:
                 mt = self.step_table.cellWidget(
                     row, self.COL_MEASURE_TIME).value()
+                d_effective = 0.0   # BPA700 内部稳压，duration 不生效
             else:
                 mt = BPA700_DEFAULTS["measure_time"]
+                d_effective = d
 
             for _ in range(c):
                 plan.append({
                     "pressure":     p,
-                    "duration":     d,
+                    "duration":     d_effective,
                     "threshold":    t,
                     "measure_time": mt,
                     "calibration":  0.0,

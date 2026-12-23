@@ -90,6 +90,9 @@ def parse_response_frame(data: bytes) -> dict | None:
         "stable_pressure": stable_pressure,
         "leak_rate":       leak_rate,
         "total_time":      total_time,
+        "inflate_time":    0.0,
+        "stable_time":     0.0,
+        "release_time":    0.0,
         "raw":             data,
     }
 
@@ -132,7 +135,8 @@ class SerialWorker(QThread):
         self._simulation = False
         self._sim        = Simulator()
         self._rx_buf     = bytearray()
-        self._last_rx_time = time.time()  # ★ 新增：用于串口假死看门狗
+        self._last_rx_time = time.time()
+        self._watchdog_enabled = False
 
     def send(self, data: bytes):
         self._q.put(("send", data))
@@ -154,6 +158,11 @@ class SerialWorker(QThread):
 
     def shutdown(self):
         self._running = False
+
+    def set_watchdog(self, enabled: bool):
+        self._watchdog_enabled = bool(enabled)
+        if enabled:
+            self._last_rx_time = time.time()
 
     def run(self):
         self._running = True
@@ -198,8 +207,10 @@ class SerialWorker(QThread):
                 self.raw_tx.emit(data)
             except Exception as e:
                 self.error_occurred.emit(f"发送失败：{e}")
+                self.connection_changed.emit(False, f"发送失败：{e}")
         else:
             self.error_occurred.emit("串口未打开，发送被忽略")
+            self.connection_changed.emit(False, "串口未打开，无法发送")
 
     def _do_connect(self, port, baudrate, timeout):
         if not HAS_PYSERIAL:
@@ -212,7 +223,7 @@ class SerialWorker(QThread):
             self._serial.reset_output_buffer()
             self._simulation = False
             self._rx_buf.clear()
-            self._last_rx_time = time.time()  # ★ 新增：重置看门狗计时
+            self._last_rx_time = time.time()
             self.connection_changed.emit(True, f"已连接 {port} @ {baudrate}")
         except Exception as e:
             self._serial = None
@@ -228,7 +239,6 @@ class SerialWorker(QThread):
             self._serial = None
         self._rx_buf.clear()
 
-    # ── 接收（累积缓冲 + 定长切帧）───────────────
     def _poll_source(self):
         if self._simulation:
             self._sim_step()
@@ -236,26 +246,24 @@ class SerialWorker(QThread):
         if not (self._serial and self._serial.is_open):
             return
 
-        # ★ 新增：串口假死看门狗（10秒无数据主动断开）
-        if time.time() - self._last_rx_time > 10.0:
-            self.error_occurred.emit("串口假死：10秒内未收到任何数据，主动断开")
-            self._close_serial()
-            self.connection_changed.emit(False, "串口假死断开")
-            return
+        if self._watchdog_enabled:
+            if time.time() - self._last_rx_time > 15.0:
+                self.error_occurred.emit(
+                    "串口假死：15秒内未收到任何数据，主动断开")
+                self._close_serial()
+                self.connection_changed.emit(False, "串口假死断开")
+                return
 
         try:
-            # 有多少读多少。read(n) 保证立即返回，不阻塞
             n = self._serial.in_waiting
             if n < 1:
                 return
 
-            self._last_rx_time = time.time()  # ★ 新增：收到数据重置看门狗
+            self._last_rx_time = time.time()
             self._rx_buf += self._serial.read(n)
 
-            # 从缓冲里切出所有完整帧
             while len(self._rx_buf) >= PROTOCOL["resp_frame_length"]:
                 if self._rx_buf[0] != PROTOCOL["resp_header"]:
-                    # 当前字节不是帧头，找下一个 AA
                     i = self._rx_buf.find(PROTOCOL["resp_header"])
                     if i < 0:
                         self._rx_buf.clear()
@@ -274,8 +282,10 @@ class SerialWorker(QThread):
             self.error_occurred.emit(f"读取失败：{e}")
             self._close_serial()
 
-    # ── 模拟（只做调度，逻辑在 Simulator 里）─────
     def _start_sim(self, pressure: int, duration: int):
+        if self._serial and self._serial.is_open:
+            self.error_occurred.emit("串口已连接，无法启用模拟模式")
+            return
         self._close_serial()
         self._sim.start(pressure, duration)
         self._simulation = True
@@ -285,7 +295,7 @@ class SerialWorker(QThread):
         frame = self._sim.step()
         if frame is None:
             return
-        self._last_rx_time = time.time()  # ★ 新增：模拟模式也重置看门狗，防止误断
+        self._last_rx_time = time.time()
         self.frame_received.emit(frame)
         if not self._sim.active:
             self._simulation = False

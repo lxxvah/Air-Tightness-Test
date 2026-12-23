@@ -13,7 +13,7 @@ config.py — 全局配置
   8. 模拟器参数    SIMULATION（注意：当前未生效，真参数在 simulator.py）
   9. 设备识别      DEVICE_IDENTIFICATION
   10. 运行时观察期  TEST_RUNTIME
-  11. 全局样式      GLOBAL_QSS
+  11. 全局样式      build_global_qss()（按 APP_SCALE 动态生成）
 
 ═══════════════════════════════════════════════════════════════════
 改动须知（重要！）
@@ -269,10 +269,6 @@ BATCH_DEFAULTS = {
 #   LEAK_RATE   = 0.018
 #
 # 如果想让它生效，需要改 simulator.py 从这读。
-SIMULATION = {
-    "inflate_sec":  4.0,     # 充气时长（秒）
-    "leak_coeff":   0.018,   # 泄漏系数
-}
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -341,10 +337,10 @@ TEST_RUNTIME = {
 
 
 # ═══════════════════════════════════════════════════════════════════
-# 十一、GLOBAL_QSS — 全局样式表
+# 十一、全局样式表 — 已迁移到 build_global_qss()
 # ═══════════════════════════════════════════════════════════════════
-# 整块 QSS 字符串，控制所有控件基础外观。
-# 【改动须知】改这一块会同时影响主窗口、串口对话框、批量窗口、弹窗。
+# 旧常量 GLOBAL_QSS 已废弃，实际样式由 build_global_qss() 按
+# APP_SCALE 动态生成（见第十三节）。
 #
 # 关键字段速查：
 #   QWidget → font-size: 14px   全局字号
@@ -355,155 +351,6 @@ TEST_RUNTIME = {
 #   QProgressBar → height: 6px  进度条粗细
 #   QScrollBar:vertical → width: 8px  滚动条宽度
 # ═══════════════════════════════════════════════════════════════════
-GLOBAL_QSS = f"""
-/* ── 全局基础 ── */
-QWidget {{
-    background-color: {COLORS['canvas']};
-    color: {COLORS['ink']};
-    font-family: {FONT_STACK};
-    font-size: 14px;
-}}
-/* 改 font-size: 14px → 16px 会让所有文字变大 */
-
-/* ── 菜单栏 ── */
-QMenuBar {{
-    background-color: {COLORS['canvas']};
-    border-bottom: 1px solid {COLORS['hairline']};
-    padding: 6px 12px;
-}}
-QMenuBar::item {{
-    background: transparent;
-    padding: 6px 12px;      /* 改这里控制菜单项点击热区 */
-    border-radius: 4px;
-    color: {COLORS['ink']};
-    font-weight: 500;
-}}
-QMenuBar::item:selected {{ background-color: #f2f2f2; }}   /* 悬停色 */
-QMenuBar::item:pressed  {{ background-color: #e6e6e6; }}   /* 按下色 */
-
-/* ── 下拉菜单 ── */
-QMenu {{
-    background-color: {COLORS['canvas']};
-    border: 1px solid {COLORS['hairline']};
-    border-radius: 6px;
-    padding: 6px;
-}}
-QMenu::item {{
-    padding: 8px 20px;      /* 菜单项内边距 */
-    border-radius: 4px;
-    color: {COLORS['ink']};
-}}
-QMenu::item:selected {{
-    background-color: {COLORS['primary']};
-    color: {COLORS['on_primary']};
-}}
-QMenu::separator {{
-    height: 1px;
-    background: {COLORS['hairline']};
-    margin: 6px 10px;
-}}
-
-/* ── 卡片 ── */
-QFrame#Card {{
-    background-color: {COLORS['canvas']};
-    border: 1px solid {COLORS['hairline']};
-    border-radius: 8px;     /* 改这里控制卡片圆角大小 */
-}}
-
-/* ── 主按钮（黑底白字）── */
-QPushButton#ButtonPrimary {{
-    background-color: {COLORS['primary']};
-    color: {COLORS['on_primary']};
-    border: none;
-    border-radius: 4px;
-    padding: 12px 20px;     /* 改这里控制按钮高度 */
-    font-size: 16px;
-    font-weight: 500;
-}}
-QPushButton#ButtonPrimary:hover    {{ background-color: {COLORS['ink_strong']}; }}
-QPushButton#ButtonPrimary:pressed  {{ background-color: #000000; }}
-QPushButton#ButtonPrimary:disabled {{ background-color: {COLORS['mute_soft']}; color: #f5f5f5; }}
-
-/* ── 次要按钮（白底黑框）── */
-QPushButton#ButtonSecondary {{
-    background-color: {COLORS['canvas']};
-    color: {COLORS['ink']};
-    border: 1px solid {COLORS['hairline']};
-    border-radius: 4px;
-    padding: 12px 20px;
-    font-size: 16px;
-    font-weight: 500;
-}}
-QPushButton#ButtonSecondary:hover    {{ border-color: {COLORS['ink']}; }}
-QPushButton#ButtonSecondary:pressed  {{ background-color: #f5f5f5; }}
-QPushButton#ButtonSecondary:disabled {{ color: {COLORS['mute_soft']}; border-color: #ebebeb; }}
-
-/* ── 输入框（QLineEdit / 数字框 / 下拉框）── */
-QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
-    background-color: {COLORS['canvas']};
-    color: {COLORS['ink']};
-    border: 1px solid {COLORS['hairline']};
-    border-radius: 4px;
-    padding: 8px 12px;      /* 改这里控制输入框高度 */
-    font-size: 14px;
-    selection-background-color: {COLORS['primary']};
-    selection-color: {COLORS['on_primary']};
-}}
-QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{
-    border: 1px solid {COLORS['ink']};   /* 聚焦时边框变黑 */
-}}
-/* 隐藏数字框的上下箭头 */
-QSpinBox::up-button, QSpinBox::down-button,
-QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
-    width: 0px; height: 0px; border: none;
-}}
-QComboBox::drop-down {{ border: none; width: 22px; }}   /* 下拉箭头区域 */
-
-/* ── 日志窗口 ── */
-QPlainTextEdit#LogView {{
-    background-color: {COLORS['canvas']};
-    color: {COLORS['body']};
-    border: 1px solid {COLORS['hairline']};
-    border-radius: 6px;
-    padding: 10px 12px;
-    font-family: {MONO_STACK};   /* 等宽字体 */
-    font-size: 12px;             /* 日志字号，改小可显示更多行 */
-    selection-background-color: {COLORS['primary']};
-    selection-color: {COLORS['on_primary']};
-}}
-
-/* ── 进度条 ── */
-QProgressBar {{
-    background-color: #f0f0f0;
-    border: none;
-    border-radius: 3px;
-    height: 6px;                /* 改这里控制进度条粗细 */
-}}
-QProgressBar::chunk {{
-    background-color: {COLORS['primary']};
-    border-radius: 3px;
-}}
-
-/* ── 垂直滚动条 ── */
-QScrollBar:vertical {{
-    background: transparent;
-    width: 8px;                 /* 改这里控制滚动条宽度 */
-    margin: 4px;
-}}
-QScrollBar::handle:vertical {{
-    background: {COLORS['hairline']};
-    border-radius: 4px;
-    min-height: 24px;
-}}
-QScrollBar::handle:vertical:hover {{ background: {COLORS['mute_soft']}; }}
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
-QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
-
-/* ── 特殊用途 Label ── */
-QLabel#Eyebrow      {{ color: {COLORS['mute']}; }}   /* "PARAMETERS" 等小字 */
-QLabel#SectionTitle {{ color: {COLORS['ink']};  }}   /* "参数设置" 等标题 */
-QLabel#Caption      {{ color: {COLORS['mute']}; font-size: 12px; }}
-"""
 
 # ═══════════════════════════════════════════════════════════════════
 # 十二、BPA700_DEFAULTS — BPA700 专用参数
@@ -532,3 +379,361 @@ BPA700_DEFAULTS = {
 # 改这一个值即可切换，重启程序生效。
 # ═══════════════════════════════════════════════════════════════════
 STOP_COMMAND = "disconnect"
+
+
+
+# ═══════════════════════════════════════════════════════════════════
+# 十三、APP_SCALE — 全局等比例缩放
+# ═══════════════════════════════════════════════════════════════════
+# 设计基准：字号 14px，所有 px 值都通过 px(N) 计算
+#
+# 运行时改缩放：
+#   from core import config as cfg
+#   cfg.APP_SCALE = 1.25
+#   app.setStyleSheet(cfg.build_global_qss())
+#
+# 持久化：
+#   cfg.save_scale(1.25)     # 写入 QSettings
+#   cfg.load_saved_scale()   # 读取
+# ═══════════════════════════════════════════════════════════════════
+
+from PySide6.QtCore import QSettings
+
+SCALE_SETTINGS_KEY = "ui/scale"
+
+SCALE_MIN     = 0.75
+SCALE_MAX     = 2.00
+SCALE_PRESETS = [0.75, 0.85, 1.00, 1.15, 1.25, 1.50, 1.75, 2.00]
+
+# 基准字号
+BASE_FONT_PX        = 14
+
+# 运行时值
+APP_SCALE = 1.0
+
+
+def load_saved_scale() -> float:
+    s = QSettings("AirTightness", "App")
+    try:
+        v = float(s.value(SCALE_SETTINGS_KEY, 1.0))
+    except (TypeError, ValueError):
+        v = 1.0
+    return max(SCALE_MIN, min(SCALE_MAX, v))
+
+
+def save_scale(scale: float):
+    s = QSettings("AirTightness", "App")
+    s.setValue(SCALE_SETTINGS_KEY, float(scale))
+
+
+def px(base: int) -> int:
+    """基准像素 × 缩放系数，返回整数像素"""
+    return max(1, int(round(base * APP_SCALE)))
+
+
+def build_global_qss() -> str:
+    """按当前 APP_SCALE 构造 QSS（替代原来的 GLOBAL_QSS 常量）"""
+    S = APP_SCALE
+
+    def p(base: int) -> str:
+        return f"{max(1, int(round(base * S)))}px"
+
+    return f"""
+/* ── 全局基础 ── */
+QWidget {{
+    background-color: {COLORS['canvas']};
+    color: {COLORS['ink']};
+    font-family: {FONT_STACK};
+    font-size: {p(14)};
+}}
+
+/* ── 菜单栏 ── */
+QMenuBar {{
+    background-color: {COLORS['canvas']};
+    border-bottom: 1px solid {COLORS['hairline']};
+    padding: {p(6)} {p(12)};
+}}
+QMenuBar::item {{
+    background: transparent;
+    padding: {p(6)} {p(12)};
+    border-radius: {p(4)};
+    color: {COLORS['ink']};
+    font-weight: 500;
+}}
+QMenuBar::item:selected {{ background-color: #f2f2f2; }}
+QMenuBar::item:pressed  {{ background-color: #e6e6e6; }}
+
+/* ── 下拉菜单 ── */
+QMenu {{
+    background-color: {COLORS['canvas']};
+    border: 1px solid {COLORS['hairline']};
+    border-radius: {p(6)};
+    padding: {p(6)};
+}}
+QMenu::item {{
+    padding: {p(8)} {p(20)};
+    border-radius: {p(4)};
+    color: {COLORS['ink']};
+}}
+QMenu::item:selected {{
+    background-color: {COLORS['primary']};
+    color: {COLORS['on_primary']};
+}}
+QMenu::separator {{
+    height: 1px;
+    background: {COLORS['hairline']};
+    margin: {p(6)} {p(10)};
+}}
+
+/* ── 卡片 ── */
+QFrame#Card {{
+    background-color: {COLORS['canvas']};
+    border: 1px solid {COLORS['hairline']};
+    border-radius: {p(8)};
+}}
+
+/* ── 主按钮 ── */
+QPushButton#ButtonPrimary {{
+    background-color: {COLORS['primary']};
+    color: {COLORS['on_primary']};
+    border: none;
+    border-radius: {p(4)};
+    padding: {p(8)} {p(14)};
+    font-size: {p(16)};
+    font-weight: 500;
+}}
+QPushButton#ButtonPrimary:hover    {{ background-color: {COLORS['ink_strong']}; }}
+QPushButton#ButtonPrimary:pressed  {{ background-color: #000000; }}
+QPushButton#ButtonPrimary:disabled {{ background-color: {COLORS['mute_soft']}; color: #f5f5f5; }}
+
+/* ── 次要按钮 ── */
+QPushButton#ButtonSecondary {{
+    background-color: {COLORS['canvas']};
+    color: {COLORS['ink']};
+    border: 1px solid {COLORS['hairline']};
+    border-radius: {p(4)};
+    padding: {p(8)} {p(14)};
+    font-size: {p(16)};
+    font-weight: 500;
+}}
+QPushButton#ButtonSecondary:hover    {{ border-color: {COLORS['ink']}; }}
+QPushButton#ButtonSecondary:pressed  {{ background-color: #f5f5f5; }}
+QPushButton#ButtonSecondary:disabled {{ color: {COLORS['mute_soft']}; border-color: #ebebeb; }}
+
+/* ── 输入框 ── */
+QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
+    background-color: {COLORS['canvas']};
+    color: {COLORS['ink']};
+    border: 1px solid {COLORS['hairline']};
+    border-radius: {p(4)};
+    padding: {p(8)} {p(12)};
+    font-size: {p(14)};
+    selection-background-color: {COLORS['primary']};
+    selection-color: {COLORS['on_primary']};
+}}
+/* ★ QSpinBox / QDoubleSpinBox 的文本起始位置：强制加大左 padding */
+QSpinBox, QDoubleSpinBox {{
+    padding-left: {p(14)};
+    padding-right: {p(14)};
+}}
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{
+    border: 1px solid {COLORS['ink']};
+}}
+QSpinBox::up-button, QSpinBox::down-button,
+QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
+    width: 0px; height: 0px; border: none;
+}}
+QComboBox::drop-down {{ border: none; width: {p(22)}; }}
+
+/* ── 日志窗口 ── */
+QPlainTextEdit#LogView {{
+    background-color: {COLORS['canvas']};
+    color: {COLORS['body']};
+    border: 1px solid {COLORS['hairline']};
+    border-radius: {p(6)};
+    padding: {p(10)} {p(12)};
+    font-family: {MONO_STACK};
+    font-size: {p(12)};
+    selection-background-color: {COLORS['primary']};
+    selection-color: {COLORS['on_primary']};
+}}
+
+/* ── 进度条 ── */
+QProgressBar {{
+    background-color: #f0f0f0;
+    border: none;
+    border-radius: {p(3)};
+    height: {p(6)};
+}}
+QProgressBar::chunk {{
+    background-color: {COLORS['primary']};
+    border-radius: {p(3)};
+}}
+
+/* ── 滚动条 ── */
+QScrollBar:vertical {{
+    background: transparent;
+    width: {p(8)};
+    margin: {p(4)};
+}}
+QScrollBar::handle:vertical {{
+    background: {COLORS['hairline']};
+    border-radius: {p(4)};
+    min-height: {p(24)};
+}}
+QScrollBar::handle:vertical:hover {{ background: {COLORS['mute_soft']}; }}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
+
+/* ── Label ── */
+QLabel#Eyebrow      {{ color: {COLORS['mute']}; }}
+QLabel#SectionTitle {{ color: {COLORS['ink']};  }}
+QLabel#Caption      {{ color: {COLORS['mute']}; font-size: {p(12)}; }}
+"""
+
+
+
+# ═══════════════════════════════════════════════════════════════════
+# 十四、UI_LAYOUT — UI 尺寸基准值（全部走 px()）
+# ═══════════════════════════════════════════════════════════════════
+# 所有 UI 尺寸统一定义，值 = 基准像素（100% 缩放下）
+# 运行时通过 uip("key") 读取并缩放
+#
+# 用法：
+#   uip("window_default_w")   → int  px 缩放后
+#   uip("card_margin")        → tuple[int]
+#   ui("window_max_screen_ratio")  → float  不缩放
+# ═══════════════════════════════════════════════════════════════════
+UI_LAYOUT = {
+    # ── 主窗口 ──
+    "window_default_w":            1440,
+    "window_default_h":             900,
+    "window_min_w":                 800,
+    "window_min_h":                 540,
+    "window_max_screen_ratio":      0.95,   # 比例，不缩放
+
+    # ── 主窗口布局 ──
+    "root_margin":          (24, 20, 24, 24),
+    "root_spacing":                20,
+    "body_spacing":                20,
+    "card_margin":          (24, 20, 24, 20),
+    "card_spacing":                16,
+    "grid_h_spacing":              16,
+    "grid_v_spacing":               6,
+
+    # ── 批量面板 ──
+    "batch_panel_w":              880,
+    "batch_panel_min_w":          400,
+    "batch_left_min_ratio":       0.55,     # 比例
+    "batch_left_min_screen_ratio": 0.42,    # 比例
+
+    # ── 卡片高度 ──
+    "chart_min_h":                120,
+    "log_min_h":                   90,
+    "log_max_h":                  170,
+    "table_min_h":                170,
+    "badge_min_h":                 36,
+    "badge_max_h":                 48,
+    "btn_min_h":                   48,
+    "btn_small_h":                 34,
+    "progress_h":                   6,
+    "dot_size":                    10,
+
+    # ── 对话框 ──
+    "dialog_serial_w":            480,
+    "dialog_serial_h":            250,
+    "dialog_about_w":             560,
+    "dialog_about_h":             520,
+    "dialog_about_min_w":         480,
+    "dialog_about_min_h":         400,
+    "dialog_about_btn_h":          40,
+    "dialog_about_btn_w":          90,
+}
+
+
+def ui(key: str):
+    """取 UI_LAYOUT 的基准值（不缩放）。返回 int / float / tuple。"""
+    return UI_LAYOUT[key]
+
+
+def uip(key: str):
+    """取 UI_LAYOUT 的值并按缩放系数缩放。
+
+    · int     → px(N) 返回 int
+    · tuple   → 逐项 px() 返回 tuple
+    · float   → 直接返回（比例值不缩放）
+    """
+    v = UI_LAYOUT[key]
+    if isinstance(v, tuple):
+        return tuple(px(x) for x in v)
+    if isinstance(v, float):
+        return v
+    return px(v)
+
+
+# ═══════════════════════════════════════════════════════════════════
+# 十五、UI_LAYOUT_PANEL — 批量面板专用紧凑尺寸
+# ═══════════════════════════════════════════════════════════════════
+# 面板空间受限，用更小的基准值。
+# 读取方式：uip_p("key") / px_p(base)
+# ═══════════════════════════════════════════════════════════════════
+UI_LAYOUT_PANEL = {
+    # ── 面板外/内边距 ──
+    "panel_margin":      (16, 14, 16, 14),
+    "panel_spacing":      10,
+
+    # ── 顶栏 ──
+    "head_spacing":       10,
+    "eyebrow_font":       11,
+    "title_font":         16,
+    "status_font":        12,
+    "dot_size":            8,
+
+    # ── 提示行 ──
+    "hint_font":          11,
+
+    # ── 表格 ──
+    "table_min_h":       140,
+    "table_font":         12,
+    "table_header_font":  11,
+    "table_padding":     (6, 8),
+
+    # ── 选项行 ──
+    "opt_spacing":         6,
+    "opt_label_font":     11,
+    "opt_input_h":        26,
+    "opt_input_w":        60,
+    "opt_stat_font":      11,
+    "opt_sep_font":       11,
+
+    # ── 按钮（小）──
+    "btn_small_h":        26,
+    "btn_small_font":     12,
+    "btn_small_padding": (2, 8),
+
+    # ── 底部按钮 ──
+    "btn_bottom_h":       28,
+    "btn_bottom_font":    12,
+    "btn_bottom_padding": (4, 10),
+    "btn_bottom_spacing":  6,
+
+    # ── 结果表 ──
+    "result_min_h":      100,
+    "result_row_h":       28,
+    "result_font":        12,
+}
+
+
+def ui_p(key: str):
+    """取 UI_LAYOUT_PANEL 基准值（不缩放）"""
+    return UI_LAYOUT_PANEL[key]
+
+
+def uip_p(key: str):
+    """取 UI_LAYOUT_PANEL 值并按缩放系数缩放"""
+    v = UI_LAYOUT_PANEL[key]
+    if isinstance(v, tuple):
+        return tuple(px(x) for x in v)
+    if isinstance(v, float):
+        return v
+    return px(v)

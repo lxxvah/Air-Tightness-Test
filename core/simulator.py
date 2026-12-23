@@ -67,7 +67,6 @@ class Simulator:
         test_end    = inflate_end + self._duration + TEST_SEC
         release_end = test_end + RELEASE_SEC
 
-        # 泄气结束：最后一帧 0.0，停
         if elapsed >= release_end:
             self._active = False
             return self._make_complete(pressure=0.0)
@@ -86,7 +85,7 @@ class Simulator:
         # ① 充气段
         if elapsed < inflate_end:
             k = elapsed / inflate_end
-            k = max(k, 0.05)          # ← 关键：起点不要 0
+            k = max(k, 0.05)
             p = self._target * (1.0 - (1.0 - k) ** 2)
             return self._make_running(pressure=p, total_time=0)
 
@@ -111,6 +110,9 @@ class Simulator:
             "stable_pressure": 0.0,
             "leak_rate":       0.0,
             "total_time":      total_time,
+            "inflate_time":    0.0,
+            "stable_time":     0.0,
+            "release_time":    0.0,
             "raw":             b"",
         }
 
@@ -124,5 +126,8 @@ class Simulator:
             "stable_pressure": round(stable, 2),
             "leak_rate":       round(leak, 2),
             "total_time":      int(INFLATE_SEC + self._duration + TEST_SEC),
+            "inflate_time":    INFLATE_SEC,
+            "stable_time":     0.0,
+            "release_time":    RELEASE_SEC,
             "raw":             b"",
         }
